@@ -1,0 +1,108 @@
+/*
+ * 设计 token —— 与 docs/DESIGN.md 严格对应。
+ * 只在此文件出现色值；组件一律通过 Tailwind 类（bg-panel / text-secondary …）引用。
+ */
+
+:root {
+  /* 表面 */
+  --bg-base: 11 14 20; /* #0B0E14 */
+  --bg-panel: 18 22 31; /* #12161F */
+  --bg-elevated: 26 31 43; /* #1A1F2B */
+  --bg-inset: 8 10 15; /* #080A0F */
+  --border-subtle: 35 41 56; /* #232938 */
+  --border-strong: 47 54 72; /* #2F3648 */
+
+  /* 文字 */
+  --text-primary: 230 233 240; /* #E6E9F0 */
+  --text-secondary: 155 163 180; /* #9BA3B4 */
+  --text-tertiary: 107 114 128; /* #6B7280 */
+  --text-inverse: 11 14 20; /* #0B0E14 */
+
+  /* 强调 */
+  --accent: 99 102 241; /* #6366F1 */
+  --accent-hover: 129 140 248; /* #818CF8 */
+  --accent-pressed: 79 70 229; /* #4F46E5 */
+
+  /* 语义 */
+  --success: 52 211 153; /* #34D399 */
+  --warning: 251 191 36; /* #FBBF24 */
+  --danger: 248 113 113; /* #F87171 */
+  --info: 96 165 250; /* #60A5FA */
+
+  /* 消息气泡 */
+  --bubble-self: 42 47 82; /* #2A2F52 */
+
+  /* 动效 */
+  --ease-calm: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 150ms;
+  --dur-slow: 220ms;
+
+  color-scheme: dark;
+}
+
+/* 显式给出一份用于直接书写的变量（需要真正颜色值时用） */
+:root {
+  --accent-solid: rgb(var(--accent));
+  --danger-solid: rgb(var(--danger));
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: rgb(var(--bg-base));
+  color: rgb(var(--text-primary));
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 统一滚动条，避免深浅色冲突 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--border-strong)) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--border-strong));
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--border-subtle));
+}
+
+/* 焦点环：全局统一，禁止用 outline:none 抹掉 */
+:focus-visible {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: 2px;
+}
+
+::selection {
+  background-color: rgb(var(--accent) / 0.32);
+}
+
+/* 尊重系统减弱动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

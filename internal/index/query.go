@@ -1,0 +1,409 @@
+package index
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/chenz/chat-analyze/internal/model"
+)
+
+// Filter 限定查询范围。Source 为空表示全部来源（融合视图）。
+type Filter struct {
+	Source  string
+	Account string
+}
+
+func (f Filter) where(alias string) (string, []any) {
+	var conds []string
+	var args []any
+	if f.Source != "" && f.Source != "mix" {
+		conds = append(conds, alias+".source = ?")
+		args = append(args, f.Source)
+	}
+	if f.Account != "" {
+		conds = append(conds, alias+".account = ?")
+		args = append(args, f.Account)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return " where " + strings.Join(conds, " and "), args
+}
+
+// Sessions 返回会话列表（按最后消息时间倒序）。
+//
+// Source 为 "mix" 或空且存在多个来源时，按会话名合并成融合视图。
+func (x *Index) Sessions(f Filter, limit int) ([]model.Session, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	where, args := f.where("s")
+	query := `select s.source, s.account, s.session_id, ifnull(s.name,''), ifnull(s.remark,''),
+	                 ifnull(s.type,''), ifnull(s.avatar,''), s.member_count, s.last_at,
+	                 ifnull(s.last_text,''), ifnull(s.last_kind,''), s.messages
+	          from session s` + where + ` order by s.last_at desc limit ?;`
+	args = append(args, limit)
+
+	rows, err := x.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []model.Session
+	for rows.Next() {
+		var s model.Session
+		var stype, lastKind string
+		var lastAt int64
+		if err := rows.Scan(&s.Source, &s.Account, &s.ID, &s.Name, &s.Remark, &stype,
+			&s.Avatar, &s.MemberCount, &lastAt, &s.LastText, &lastKind, &s.Messages); err != nil {
+			continue
+		}
+		s.Type = model.SessionType(stype)
+		s.LastKind = model.Kind(lastKind)
+		s.LastAt = fromMillis(lastAt)
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if f.Source == "" || f.Source == "mix" {
+		return MergeSessions(out), nil
+	}
+	return out, nil
+}
+
+// Messages 返回一个会话的消息，按时间升序。
+//
+// before 为 0 表示取最新一页；否则取 sent_at < before 的更早一页（供上滑加载）。
+func (x *Index) Messages(f Filter, sessionID string, before int64, limit int) ([]model.Message, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 200
+	}
+	if f.Source == "" || f.Source == "mix" {
+		return x.mergedMessages(f, sessionID, before, limit)
+	}
+
+	query := `select source, account, id, session_id, seq, sent_at, ifnull(sender_id,''),
+	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''),
+	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
+	          from msg where source=? and account=? and session_id=?`
+	args := []any{f.Source, f.Account, sessionID}
+	if before > 0 {
+		query += ` and sent_at < ?`
+		args = append(args, before)
+	}
+	query += ` order by sent_at desc limit ?;`
+	args = append(args, limit)
+
+	msgs, err := x.scanMessages(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	reverse(msgs)
+	return msgs, nil
+}
+
+// mergedMessages 融合视图：同名会话跨来源按时间混排。
+func (x *Index) mergedMessages(f Filter, name string, before int64, limit int) ([]model.Message, error) {
+	keys, err := x.sessionKeysByName(name)
+	if err != nil || len(keys) == 0 {
+		return nil, err
+	}
+	conds := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys)*2+2)
+	for _, k := range keys {
+		conds = append(conds, "(source=? and account=? and session_id=?)")
+		args = append(args, k.source, k.account, k.sessionID)
+	}
+	query := `select source, account, id, session_id, seq, sent_at, ifnull(sender_id,''),
+	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''),
+	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
+	          from msg where (` + strings.Join(conds, " or ") + `)`
+	if before > 0 {
+		query += ` and sent_at < ?`
+		args = append(args, before)
+	}
+	query += ` order by sent_at desc limit ?;`
+	args = append(args, limit)
+
+	msgs, err := x.scanMessages(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	reverse(msgs)
+	return msgs, nil
+}
+
+type sessionKey struct {
+	source, account, sessionID string
+}
+
+func (x *Index) sessionKeysByName(name string) ([]sessionKey, error) {
+	rows, err := x.db.Query(`select source, account, session_id from session where ifnull(name,'')=?;`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []sessionKey
+	for rows.Next() {
+		var k sessionKey
+		if err := rows.Scan(&k.source, &k.account, &k.sessionID); err == nil {
+			out = append(out, k)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (x *Index) scanMessages(query string, args ...any) ([]model.Message, error) {
+	rows, err := x.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []model.Message
+	for rows.Next() {
+		var m model.Message
+		var kind string
+		var isSelf int
+		var sentAt int64
+		var attachJSON, extraJSON, quoteSender, quoteText string
+		if err := rows.Scan(&m.Source, &m.Account, &m.ID, &m.SessionID, &m.Seq, &sentAt,
+			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text,
+			&quoteSender, &quoteText, &attachJSON, &extraJSON); err != nil {
+			continue
+		}
+		m.IsSelf = isSelf == 1
+		m.Kind = model.Kind(kind)
+		m.SentAt = fromMillis(sentAt)
+		if attachJSON != "" && attachJSON != "null" {
+			_ = json.Unmarshal([]byte(attachJSON), &m.Attachments)
+		}
+		if extraJSON != "" && extraJSON != "null" {
+			_ = json.Unmarshal([]byte(extraJSON), &m.Extra)
+		}
+		if quoteSender != "" || quoteText != "" {
+			m.Quote = &model.Quote{Sender: quoteSender, Text: quoteText}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func reverse(list []model.Message) {
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+}
+
+// Hit 是一条检索命中。
+type Hit struct {
+	Message     model.Message `json:"message"`
+	SessionName string        `json:"sessionName"`
+	Source      string        `json:"source"`
+}
+
+// Search 全文检索。
+func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
+	match := FTSQuery(q)
+	if match == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+
+	conds := []string{`msg_fts match ?`}
+	args := []any{match}
+	if f.Source != "" && f.Source != "mix" {
+		conds = append(conds, `f.source = ?`)
+		args = append(args, f.Source)
+	}
+	if f.Account != "" {
+		conds = append(conds, `f.account = ?`)
+		args = append(args, f.Account)
+	}
+	args = append(args, limit)
+
+	query := `select m.source, m.account, m.id, m.session_id, m.seq, m.sent_at, ifnull(m.sender_id,''),
+	                 ifnull(m.sender_name,''), m.is_self, m.kind, ifnull(m.text,''),
+	                 ifnull(m.quote_sender,''), ifnull(m.quote_text,''), ifnull(m.attachments,''),
+	                 ifnull(m.extra,''), ifnull(s.name,'')
+	          from msg_fts f
+	          join msg m on m.source=f.source and m.account=f.account and m.id=f.msg_id
+	          left join session s on s.source=m.source and s.account=m.account and s.session_id=m.session_id
+	          where ` + strings.Join(conds, " and ") + `
+	          order by m.sent_at desc limit ?;`
+
+	rows, err := x.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("检索失败: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Hit
+	for rows.Next() {
+		var m model.Message
+		var kind string
+		var isSelf int
+		var sentAt int64
+		var attachJSON, extraJSON, quoteSender, quoteText, sessionName string
+		if err := rows.Scan(&m.Source, &m.Account, &m.ID, &m.SessionID, &m.Seq, &sentAt,
+			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text,
+			&quoteSender, &quoteText, &attachJSON, &extraJSON, &sessionName); err != nil {
+			continue
+		}
+		m.IsSelf = isSelf == 1
+		m.Kind = model.Kind(kind)
+		m.SentAt = fromMillis(sentAt)
+		if attachJSON != "" && attachJSON != "null" {
+			_ = json.Unmarshal([]byte(attachJSON), &m.Attachments)
+		}
+		out = append(out, Hit{Message: m, SessionName: sessionName, Source: m.Source})
+	}
+	return out, rows.Err()
+}
+
+// Overview 是首页概览统计。
+type Overview struct {
+	Messages     int              `json:"messages"`
+	Sessions     int              `json:"sessions"`
+	Sources      map[string]int   `json:"sources"`
+	FirstAt      time.Time        `json:"firstAt"`
+	LastAt       time.Time        `json:"lastAt"`
+	Monthly      []MonthBucket    `json:"monthly"`
+	Kinds        []KindBucket     `json:"kinds"`
+	TopSessions  []model.Session  `json:"topSessions"`
+	IndexSizeKB  int64            `json:"indexSizeKb"`
+}
+
+// MonthBucket 是一个月的消息量。
+type MonthBucket struct {
+	Month string `json:"month"`
+	Count int    `json:"count"`
+}
+
+// KindBucket 是一种消息类型的数量。
+type KindBucket struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+func (x *Index) Overview(f Filter) (Overview, error) {
+	ov := Overview{Sources: map[string]int{}}
+
+	where, args := f.where("m")
+
+	var first, last int64
+	if err := x.db.QueryRow(`select count(*), ifnull(min(sent_at),0), ifnull(max(sent_at),0) from msg m`+where, args...).
+		Scan(&ov.Messages, &first, &last); err != nil {
+		return ov, err
+	}
+	ov.FirstAt, ov.LastAt = fromMillis(first), fromMillis(last)
+
+	if err := x.db.QueryRow(`select count(*) from session s`+where, args...).Scan(&ov.Sessions); err != nil {
+		return ov, err
+	}
+
+	srcRows, err := x.db.Query(`select m.source, count(*) from msg m`+where+` group by m.source;`, args...)
+	if err == nil {
+		for srcRows.Next() {
+			var name string
+			var n int
+			if err := srcRows.Scan(&name, &n); err == nil {
+				ov.Sources[name] = n
+			}
+		}
+		srcRows.Close()
+	}
+
+	monthWhere := where
+	if monthWhere == "" {
+		monthWhere = " where m.sent_at > 0"
+	} else {
+		monthWhere += " and m.sent_at > 0"
+	}
+	monthRows, err := x.db.Query(`select strftime('%Y-%m', m.sent_at/1000, 'unixepoch', 'localtime') as mon, count(*)
+		from msg m`+monthWhere+` group by mon order by mon desc limit 12;`, args...)
+	if err == nil {
+		for monthRows.Next() {
+			var b MonthBucket
+			if err := monthRows.Scan(&b.Month, &b.Count); err == nil {
+				ov.Monthly = append(ov.Monthly, b)
+			}
+		}
+		monthRows.Close()
+	}
+	// 倒序取 12 个月后翻转回时间正序，前端直接绘制。
+	for i, j := 0, len(ov.Monthly)-1; i < j; i, j = i+1, j-1 {
+		ov.Monthly[i], ov.Monthly[j] = ov.Monthly[j], ov.Monthly[i]
+	}
+
+	kindRows, err := x.db.Query(`select m.kind, count(*) from msg m`+where+` group by m.kind order by count(*) desc;`, args...)
+	if err == nil {
+		for kindRows.Next() {
+			var b KindBucket
+			if err := kindRows.Scan(&b.Kind, &b.Count); err == nil {
+				b.Label = model.Kind(b.Kind).Label()
+				ov.Kinds = append(ov.Kinds, b)
+			}
+		}
+		kindRows.Close()
+	}
+
+	top, err := x.Sessions(f, 10)
+	if err == nil {
+		ov.TopSessions = top
+	}
+
+	if st, err := os.Stat(x.path); err == nil {
+		ov.IndexSizeKB = st.Size() / 1024
+	}
+	return ov, nil
+}
+
+// Accounts 返回索引里出现过的 来源+账号 组合，供前端下拉切换。
+func (x *Index) Accounts() ([]AccountRef, error) {
+	rows, err := x.db.Query(`select source, account, count(*), ifnull(max(last_at),0)
+		from session group by source, account order by source, account;`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []AccountRef
+	for rows.Next() {
+		var a AccountRef
+		var lastAt int64
+		if err := rows.Scan(&a.Source, &a.Account, &a.Sessions, &lastAt); err != nil {
+			continue
+		}
+		a.LastAt = fromMillis(lastAt)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AccountRef 是一个归档账号的摘要。
+type AccountRef struct {
+	Source   string    `json:"source"`
+	Account  string    `json:"account"`
+	Sessions int       `json:"sessions"`
+	LastAt   time.Time `json:"lastAt"`
+}
+
+func fromMillis(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).Local()
+}
+
+var _ = sql.ErrNoRows

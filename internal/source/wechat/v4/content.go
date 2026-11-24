@@ -1,0 +1,294 @@
+package v4
+
+import (
+	"crypto/md5"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/chenz/chat-analyze/internal/model"
+	"github.com/chenz/chat-analyze/internal/source/wechat/wxmsg"
+)
+
+func kindOf(mainType, subType int) model.Kind { return wxmsg.KindOf(mainType, subType) }
+
+func kindOfSession(mainType, subType int) model.Kind { return wxmsg.KindOf(mainType, subType) }
+
+// parseContent 解析 4.x 消息的 XML，填充统一字段与附件。
+//
+// 4.x 附件目录结构：
+//
+//	msg/attach/<md5(talker)>/<YYYY-MM>/Img/<md5>_W.dat
+//	msg/video/<YYYY-MM>/<md5>.mp4
+//	msg/file/<YYYY-MM>/<原始文件名>
+//
+// 这里只产出「相对账号目录的原始路径」，解密与复制交给 media 层，
+// 保证本包不依赖任何转码实现。
+func parseContent(m *model.Message, packed []byte, r *Reader) {
+	content := strings.TrimSpace(m.Text)
+	if content == "" || !strings.HasPrefix(content, "<") {
+		// 非 XML：文本消息直接用正文，其余类型的正文没有意义。
+		if m.Kind != model.KindText && m.Kind != model.KindQuote {
+			m.Text = ""
+		}
+		return
+	}
+
+	doc, _ := wxmsg.Parse(content)
+	if doc == nil {
+		return
+	}
+	month := ""
+	if !m.SentAt.IsZero() {
+		month = m.SentAt.Format("2006-01")
+	}
+	sum := md5.Sum([]byte(m.SessionID))
+	talkerMD5 := hex.EncodeToString(sum[:])
+
+	switch m.Kind {
+	case model.KindImage:
+		m.Text = ""
+		imgMD5, _ := parsePackedHashes(packed)
+		if imgMD5 == "" {
+			imgMD5 = doc.Attribute("/msg/img", "md5")
+		}
+		if imgMD5 == "" {
+			imgMD5 = doc.Attribute("/msg/img", "originsourcemd5")
+		}
+		if imgMD5 == "" {
+			return
+		}
+		relDir := fmt.Sprintf("msg/attach/%s/%s/Img", talkerMD5, month)
+		if f := r.resolveAttach(relDir, imgMD5, "", true); f != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: f})
+		}
+		thumb := r.resolveAttach(relDir, imgMD5+"_h", "", true)
+		if thumb == "" {
+			thumb = r.resolveAttach(relDir, imgMD5+"_t", "", true)
+		}
+		if thumb != "" && thumb != firstPath(m.Attachments) {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "thumb", Path: thumb})
+		}
+
+	case model.KindVideo:
+		m.Text = ""
+		_, vmd5 := parsePackedHashes(packed)
+		if vmd5 == "" {
+			vmd5 = doc.Attribute("/msg/videomsg", "md5")
+		}
+		if vmd5 == "" {
+			vmd5 = doc.Attribute("/msg/videomsg", "newmd5")
+		}
+		if vmd5 == "" {
+			return
+		}
+		relDir := fmt.Sprintf("msg/video/%s", month)
+		if f := r.resolveAttach(relDir, vmd5, ".mp4", true); f != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "video", Path: f})
+		}
+		if f := r.resolveAttach(relDir, vmd5+"_thumb", "", true); f != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "thumb", Path: f})
+		}
+
+	case model.KindSticker:
+		m.Text = ""
+		emojiMD5 := doc.Attribute("/msg/emoji", "md5")
+		if len(emojiMD5) >= 2 {
+			relDir := fmt.Sprintf("emoticon/%s", emojiMD5[:2])
+			if f := r.resolveAttach(relDir, emojiMD5, "", true); f != "" {
+				m.Attachments = append(m.Attachments, model.Attachment{Type: "sticker", Path: f})
+			}
+		}
+
+	case model.KindCall:
+		m.Text = doc.Val("/voipmsg/VoIPBubbleMsg/msg")
+
+	case model.KindSystem, model.KindRecall:
+		if t := sysMsgText(doc); t != "" {
+			m.Text = t
+		}
+		if m.Kind == model.KindRecall {
+			m.Text = ""
+			if t := sysMsgText(doc); t != "" {
+				m.Text = t
+			}
+		}
+
+	case model.KindLocation:
+		label := doc.Attribute("/msg/location", "label")
+		poi := doc.Attribute("/msg/location", "poiname")
+		m.Text = strings.TrimSpace(strings.Join(nonEmpty(label, poi), " · "))
+		m.Extra["wechat:x"] = doc.Attribute("/msg/location", "x")
+		m.Extra["wechat:y"] = doc.Attribute("/msg/location", "y")
+
+	case model.KindContact:
+		m.Text = doc.Attribute("/msg", "nickname")
+
+	case model.KindText, model.KindQuote, model.KindLink, model.KindFile,
+		model.KindTransfer, model.KindRedPacket, model.KindMiniProgram,
+		model.KindMusic, model.KindChannel, model.KindForward, model.KindCard:
+		parseAppMsg(m, doc, month, r)
+	}
+}
+
+// parseAppMsg 处理 type=49 的 appmsg 家族（引用、文件、链接、小程序、转账…）。
+func parseAppMsg(m *model.Message, doc *wxmsg.Node, month string, r *Reader) {
+	appType, _ := strconv.Atoi(doc.Val("/msg/appmsg/type"))
+	if appType != 0 {
+		m.Extra["wechat:appType"] = strconv.Itoa(appType)
+	}
+
+	title := doc.Val("/msg/appmsg/title")
+	des := doc.Val("/msg/appmsg/des")
+	url := doc.Val("/msg/appmsg/url")
+
+	switch appType {
+	case wxmsg.AppFile:
+		name := title
+		m.Text = name
+		m.Extra["wechat:fileExt"] = doc.Val("/msg/appmsg/appattach/fileext")
+		m.Extra["wechat:fileSize"] = doc.Val("/msg/appmsg/appattach/totallen")
+		if name != "" {
+			rel := fmt.Sprintf("msg/file/%s/%s", month, name)
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "file", Path: rel, FileName: name})
+		}
+
+	case wxmsg.AppRefer:
+		m.Text = title
+		if m.Text == "" {
+			m.Text = doc.Val("/msg/appmsg/refermsg/content")
+		}
+		m.Quote = &model.Quote{
+			Sender: doc.Val("/msg/appmsg/refermsg/displayname"),
+			Text:   doc.Val("/msg/appmsg/refermsg/content"),
+		}
+		if svr, err := strconv.ParseInt(doc.Val("/msg/appmsg/refermsg/svrid"), 10, 64); err == nil && svr > 0 {
+			m.Quote.MessageID = fmt.Sprintf("%d", svr)
+		}
+
+	case wxmsg.AppLink:
+		m.Text = strings.TrimSpace(strings.Join(nonEmpty(title, des), "\n"))
+		m.Extra["wechat:url"] = url
+		m.Extra["wechat:source"] = doc.Val("/msg/appmsg/sourcedisplayname")
+
+	case wxmsg.AppMiniProgram:
+		m.Text = title
+		m.Extra["wechat:url"] = url
+		m.Extra["wechat:source"] = doc.Val("/msg/appinfo/appname")
+
+	case wxmsg.AppTransfer:
+		m.Text = doc.Val("/msg/appmsg/wcpayinfo/feedesc")
+		m.Extra["wechat:memo"] = doc.Val("/msg/appmsg/wcpayinfo/pay_memo")
+
+	case wxmsg.AppRedPacket:
+		m.Text = title
+
+	case wxmsg.AppMusic:
+		m.Text = strings.TrimSpace(strings.Join(nonEmpty(title, des), "\n"))
+
+	case wxmsg.AppChannels, wxmsg.AppLive:
+		m.Text = strings.TrimSpace(strings.Join(nonEmpty(
+			doc.Val("/msg/appmsg/finderFeed/nickname"),
+			doc.Val("/msg/appmsg/finderFeed/desc"),
+		), " · "))
+		m.Extra["wechat:url"] = doc.Val("/msg/appmsg/finderFeed/mediaList/media/thumbUrl")
+
+	case wxmsg.AppForward:
+		m.Text = title
+		if m.Text == "" {
+			m.Text = "[聊天记录]"
+		}
+
+	default:
+		// 其他 appmsg（群公告、接龙、视频号直播等）统一摊平为可读文本，
+		// 绝不把 XML 原文丢给前端或 AI。
+		if title != "" {
+			m.Text = title
+		} else if des != "" {
+			m.Text = des
+		} else {
+			m.Text = doc.InnerText()
+		}
+	}
+}
+
+// sysMsgText 把 sysmsg XML 转成可读文本。
+//
+//	撤回：  sysmsg[type=revokemsg]      -> revokemsg/content
+//	入群等：sysmsg[type=sysmsgtemplate] -> template 里的 $xxx$ 用 link_list 实际内容替换
+func sysMsgText(doc *wxmsg.Node) string {
+	root := doc.Find("/sysmsg")
+	if root == nil {
+		root = doc
+	}
+	switch root.Attr("type") {
+	case "revokemsg":
+		if v := root.Val("/revokemsg/content"); v != "" {
+			return v
+		}
+		return ""
+	case "sysmsgtemplate":
+		tmpl := root.Find("/sysmsgtemplate/content_template/template")
+		if tmpl == nil {
+			return root.InnerText()
+		}
+		result := tmpl.TextValue()
+		linkList := root.Find("/sysmsgtemplate/content_template/link_list")
+		if linkList == nil {
+			return strings.TrimSpace(result)
+		}
+		for _, link := range linkList.Select("link") {
+			name := link.Attr("name")
+			if name == "" {
+				continue
+			}
+			// 「撤销」这类可点击操作在纯文本里没有意义，直接去掉。
+			if link.Attr("type") == "link_revoke" {
+				result = strings.ReplaceAll(result, "$"+name+"$", "")
+				continue
+			}
+			var vals []string
+			sep := "、"
+			if e := link.Find("/separator"); e != nil && e.TextValue() != "" {
+				sep = e.TextValue()
+			}
+			if ml := link.Find("/memberlist"); ml != nil {
+				for _, mem := range ml.Select("member") {
+					nick := mem.Val("/nickname")
+					if nick == "" {
+						nick = mem.Val("/username")
+					}
+					if nick != "" {
+						vals = append(vals, nick)
+					}
+				}
+			}
+			if t := link.Val("/title"); t != "" {
+				vals = append(vals, t)
+			}
+			if len(vals) > 0 {
+				result = strings.ReplaceAll(result, "$"+name+"$", strings.Join(vals, sep))
+			}
+		}
+		return strings.TrimSpace(result)
+	}
+	return root.InnerText()
+}
+
+func nonEmpty(vals ...string) []string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func firstPath(list []model.Attachment) string {
+	if len(list) == 0 {
+		return ""
+	}
+	return list[0].Path
+}

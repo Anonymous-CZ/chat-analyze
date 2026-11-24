@@ -1,0 +1,258 @@
+import { useQuery } from "@tanstack/react-query";
+import { FileText, MapPin, Phone, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
+import { api, mediaURL } from "../lib/api";
+import { dayKey, formatDay, formatSize, formatTime } from "../lib/format";
+import { useApp } from "../lib/state";
+import { cn } from "../lib/utils";
+import type { Attachment, Message } from "../lib/types";
+import { Badge, EmptyState, Spinner } from "./ui";
+
+// MessageStream 是中栏：按日期分组、自己右对齐、对方左对齐。
+export function MessageStream() {
+  const { current, source, account, setAiOpen } = useApp();
+
+  const q = useQuery({
+    queryKey: ["messages", current?.source, current?.account, current?.id, source, account],
+    queryFn: () =>
+      api.messages({
+        source: current?.source === "mix" ? undefined : current?.source || undefined,
+        account: current?.account || undefined,
+        session: current?.id ?? "",
+        limit: 400,
+      }),
+    enabled: Boolean(current?.id),
+  });
+
+  const groups = useMemo(() => groupByDay(q.data?.messages ?? []), [q.data]);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!q.isSuccess) return;
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [q.isSuccess, current?.id, q.dataUpdatedAt]);
+
+  if (!current) {
+    return (
+      <EmptyState
+        title="选择一个会话"
+        desc="左侧列表里选择会话查看消息；也可以用顶栏检索定位到具体一句话。"
+      />
+    );
+  }
+
+  return (
+    <section className="flex h-[calc(100vh-48px)] min-w-[480px] flex-1 flex-col bg-base">
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-5">
+        <h1 className="text-title text-primary">{current.remark || current.name}</h1>
+        {current.type === "group" ? (
+          <Badge tone="info">{current.memberCount ?? 0} 人</Badge>
+        ) : null}
+        <span className="text-small text-tertiary">{current.messages} 条消息</span>
+        <button
+          type="button"
+          onClick={() => setAiOpen(true)}
+          className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          分析这个会话
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-5 py-4">
+        {q.isLoading ? (
+          <div className="flex h-24 items-center justify-center">
+            <Spinner />
+          </div>
+        ) : (q.data?.messages.length ?? 0) === 0 ? (
+          <EmptyState title="这个会话没有消息" desc="可能只导出了文本，或该会话已被清空。" />
+        ) : (
+          groups.map((g) => (
+            <div key={g.day}>
+              <div className="sticky top-0 z-10 -mx-5 mb-3 flex justify-center bg-base/90 px-5 py-2 backdrop-blur">
+                <span className="rounded-full bg-elevated px-2.5 py-0.5 text-micro text-tertiary">
+                  {formatDay(g.firstAt)}
+                </span>
+              </div>
+              {g.items.map((m, i) => (
+                <Bubble key={m.id} msg={m} prev={g.items[i - 1]} />
+              ))}
+            </div>
+          ))
+        )}
+        <div ref={bottomRef} />
+      </div>
+    </section>
+  );
+}
+
+interface DayGroup {
+  day: string;
+  firstAt: string;
+  items: Message[];
+}
+
+function groupByDay(list: Message[]): DayGroup[] {
+  const out: DayGroup[] = [];
+  for (const m of list) {
+    const key = dayKey(m.sentAt);
+    const last = out[out.length - 1];
+    if (!last || last.day !== key) {
+      out.push({ day: key, firstAt: m.sentAt, items: [m] });
+    } else {
+      last.items.push(m);
+    }
+  }
+  return out;
+}
+
+function Bubble({ msg, prev }: { msg: Message; prev?: Message }) {
+  const self = Boolean(msg.isSelf);
+  const sameSender = prev && prev.senderId === msg.senderId && prev.isSelf === msg.isSelf;
+  const showMeta = !sameSender;
+
+  return (
+    <div className={cn("flex flex-col", self ? "items-end" : "items-start", showMeta ? "mt-5" : "mt-2")}>
+      {showMeta ? (
+        <div className="mb-1 flex items-center gap-2 px-1 text-micro text-tertiary">
+          <span>{self ? "我" : msg.senderName || msg.senderId}</span>
+          <span className="tnum">{formatTime(msg.sentAt)}</span>
+        </div>
+      ) : null}
+
+      <div
+        className={cn(
+          "max-w-[min(68ch,72%)] rounded-lg px-3.5 py-2 text-body",
+          self ? "bg-selfbubble text-primary" : "bg-elevated text-primary",
+        )}
+      >
+        {msg.quote?.text ? (
+          <div className="mb-1.5 rounded-md border-l-2 border-line-strong bg-black/20 px-2 py-1 text-small text-secondary">
+            <span className="text-tertiary">{msg.quote.sender}：</span>
+            {truncate(msg.quote.text, 120)}
+          </div>
+        ) : null}
+
+        <MessageBody msg={msg} />
+      </div>
+    </div>
+  );
+}
+
+function MessageBody({ msg }: { msg: Message }) {
+  const { source, account } = useApp();
+  const media = msg.attachments ?? [];
+  const src = msg.source || source || "wechat";
+  const acc = msg.account || account;
+
+  switch (msg.kind) {
+    case "image": {
+      const img = media.find((a) => a.type.startsWith("image"));
+      if (!img) return <Placeholder text="[图片未导出]" />;
+      return (
+        <a
+          href={mediaURL(src, acc, img.path)}
+          target="_blank"
+          rel="noreferrer"
+          className="block overflow-hidden rounded-md"
+        >
+          <img
+            src={mediaURL(src, acc, img.path)}
+            alt="图片消息"
+            loading="lazy"
+            className="max-h-[420px] max-w-full object-contain shadow-media"
+          />
+        </a>
+      );
+    }
+    case "video": {
+      const video = media.find((a) => a.type === "video");
+      if (!video) return <Placeholder text="[视频未导出]" />;
+      return (
+        <video
+          controls
+          preload="metadata"
+          src={mediaURL(src, acc, video.path)}
+          className="max-h-[420px] max-w-full rounded-md shadow-media"
+        />
+      );
+    }
+    case "voice": {
+      const voice = media.find((a) => a.type === "voice");
+      if (!voice) return <Placeholder text="[语音未导出]" />;
+      return <audio controls src={mediaURL(src, acc, voice.path)} className="w-64" />;
+    }
+    case "sticker": {
+      const sticker = media.find((a) => a.type === "sticker");
+      if (!sticker) return <Placeholder text="[表情]" />;
+      return (
+        <img
+          src={mediaURL(src, acc, sticker.path)}
+          alt="表情"
+          className="h-28 w-28 object-contain"
+        />
+      );
+    }
+    case "file": {
+      const file = media.find((a) => a.type === "file");
+      return (
+        <a
+          href={file ? mediaURL(src, acc, file.path) : undefined}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-2 hover:text-accent-hover"
+        >
+          <FileText className="h-4 w-4 shrink-0 text-info" />
+          <span className="truncate">{file?.fileName || msg.text || "文件"}</span>
+          {file?.size ? <span className="text-micro text-tertiary">{formatSize(file.size)}</span> : null}
+        </a>
+      );
+    }
+    case "location":
+      return (
+        <span className="flex items-center gap-1.5">
+          <MapPin className="h-4 w-4 text-warning" />
+          {msg.text || "位置"}
+        </span>
+      );
+    case "call":
+      return (
+        <span className="flex items-center gap-1.5 text-secondary">
+          <Phone className="h-4 w-4" />
+          {msg.text || "通话"}
+        </span>
+      );
+    case "recall":
+      return <span className="text-small italic text-tertiary">{msg.text || "撤回了一条消息"}</span>;
+    case "system":
+      return <span className="text-small text-tertiary">{msg.text || "系统消息"}</span>;
+    default:
+      return <p className="prose-msg whitespace-pre-wrap">{msg.text || placeholderOf(msg.kind)}</p>;
+  }
+}
+
+function Placeholder({ text }: { text: string }) {
+  return <span className="text-small text-tertiary">{text}</span>;
+}
+
+function placeholderOf(kind: string): string {
+  const map: Record<string, string> = {
+    link: "[链接]",
+    card: "[卡片]",
+    quote: "[引用]",
+    transfer: "[转账]",
+    red_packet: "[红包]",
+    mini_program: "[小程序]",
+    music: "[音乐]",
+    channel: "[视频号]",
+    forward: "[聊天记录]",
+    contact: "[名片]",
+  };
+  return map[kind] ?? "[非文本消息]";
+}
+
+function truncate(s: string, n: number): string {
+  return s.length <= n ? s : `${s.slice(0, n)}…`;
+}
+
+export type { Attachment };

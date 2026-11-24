@@ -1,0 +1,113 @@
+import type {
+  AccountRef,
+  Hit,
+  Message,
+  Meta,
+  ModelView,
+  Overview,
+  Session,
+  SyncStats,
+} from "./types";
+
+// 所有请求都走同源（开发期由 vite proxy 转发到 127.0.0.1:8099），
+// 因此不需要配置 baseURL，也不会触发跨域预检。
+
+async function getJSON<T>(url: string): Promise<T> {
+  const resp = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!resp.ok) {
+    const text = await resp.text();
+    console.error("请求失败", url, resp.status, text);
+    throw new Error(errMessage(resp.status, text));
+  }
+  return (await resp.json()) as T;
+}
+
+function errMessage(status: number, body: string): string {
+  // Go 侧统一返回 {"error": "..."}，这里尽量把可读信息透出去。
+  const parsed = safeJSON(body);
+  if (parsed && typeof parsed.error === "string") {
+    return parsed.error;
+  }
+  return `请求失败（${status}）`;
+}
+
+function safeJSON(text: string): { error?: string } | null {
+  const t = text.trim();
+  if (!t.startsWith("{")) return null;
+  const v = JSON.parse(t) as { error?: string };
+  return v;
+}
+
+export interface SessionQuery {
+  source?: string;
+  account?: string;
+  limit?: number;
+  [key: string]: unknown;
+}
+
+export const api = {
+  meta: () => getJSON<Meta>("/api/meta"),
+
+  accounts: () => getJSON<{ accounts: AccountRef[] }>("/api/accounts"),
+
+  sessions: (q: SessionQuery = {}) =>
+    getJSON<{ sessions: Session[]; count: number }>(`/api/sessions?${qs(q)}`),
+
+  messages: (params: {
+    source?: string;
+    account?: string;
+    session: string;
+    before?: number;
+    limit?: number;
+    [key: string]: unknown;
+  }) => getJSON<{ messages: Message[]; count: number }>(`/api/messages?${qs(params)}`),
+
+  search: (params: {
+    q: string;
+    source?: string;
+    account?: string;
+    limit?: number;
+    [key: string]: unknown;
+  }) => getJSON<{ hits: Hit[]; count: number }>(`/api/search?${qs(params)}`),
+
+  overview: (params: { source?: string; account?: string } = {}) =>
+    getJSON<Overview>(`/api/overview?${qs(params)}`),
+
+  sync: (rebuild = false) =>
+    fetch(`/api/sync${rebuild ? "?rebuild=1" : ""}`, { method: "POST" }).then(
+      (r) => r.json() as Promise<SyncStats>,
+    ),
+
+  models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
+
+  saveModel: (input: Record<string, unknown>, id?: string) =>
+    fetch(id ? `/api/ai/models/${id}` : "/api/ai/models", {
+      method: id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }).then((r) => r.json() as Promise<ModelView>),
+
+  deleteModel: (id: string) =>
+    fetch(`/api/ai/models/${id}`, { method: "DELETE" }).then((r) => r.json()),
+
+  testModel: (id: string) =>
+    fetch(`/api/ai/models/${id}/test`, { method: "POST" }).then(
+      (r) => r.json() as Promise<{ ok: boolean; error?: string }>,
+    ),
+};
+
+// mediaURL 拼出归档内媒体的访问地址。
+// 归档路径本身已由后端校验，这里只负责把反斜杠统一成正斜杠。
+export function mediaURL(source: string, account: string, rel: string): string {
+  const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+  return `/media/${encodeURIComponent(source)}/${encodeURIComponent(account)}/${clean}`;
+}
+
+function qs(params: Record<string, unknown>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === "") continue;
+    sp.set(k, String(v));
+  }
+  return sp.toString();
+}

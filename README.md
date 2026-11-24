@@ -1,0 +1,110 @@
+# chat-analyze
+
+本地优先的聊天记录解析与分析工具：解析你电脑上的聊天记录，交给你自己配置的 AI 去分析。
+
+- **统一语言**：Go 内核 + React/TypeScript 前端。不再有 Python + Go + 原生 JS 三套运行时。
+- **统一数据**：所有聊天软件解析成同一份带版本号的归档，索引与界面只认这一份。
+- **可扩展**：新增一个聊天软件 = 新增一个 `internal/source/<name>` 适配器，索引与前端零改动。
+- **本地优先**：服务只监听回环地址，数据库密钥与 API Key 用 Windows DPAPI 加密；
+  只有你主动发起分析时，所选范围的聊天内容才会发送到你配置的模型服务。
+
+## 三步上手
+
+```powershell
+# 1. 看看本机有哪些可导出的账号
+.\chat-analyze.exe list
+
+# 2. 导出为标准化归档（首次建议全量）
+.\chat-analyze.exe export -out D:\backup -full
+
+# 3. 启动界面并打开浏览器
+.\chat-analyze.exe up -data D:\backup
+```
+
+导出微信 4.x 需要读取进程内存取密钥，**建议以管理员身份运行**；密钥会缓存在
+`%LOCALAPPDATA%\chat-analyze\keys.dat`（DPAPI 加密），之后即使微信已退出也能增量导出。
+
+## 命令
+
+```text
+list                              列出可识别的账号
+keys   [-account 名字]            只提取并校验数据库密钥
+export [-out 目录] [-full]        导出为标准化归档
+serve  [-data 目录] [-addr ...]   启动本地查询服务
+up     [-data 目录]               一键启动：自动找数据、建索引、开浏览器
+doctor                            环境自检（账号/密钥/ffmpeg/数据）
+version                           打印版本与构建时间
+```
+
+通用参数：`-data` 归档根目录（默认 `./data`）、`-ffmpeg` 指定 ffmpeg、
+`-manual` 手工指定账号数据目录、`-account` 只处理指定账号。
+
+## 界面
+
+- **概览**：消息总数、会话数、时间跨度、索引体积；近 12 个月消息量、类型分布、活跃会话。
+- **会话**：左侧会话列表 + 中间消息流；图片、语音（MP3）、视频、文件就地预览。
+- **检索**：`⌘K` / `Ctrl+K` 呼出，中文两个汉字即可命中，支持方向键选择与跳转。
+- **AI 分析**：右侧抽屉，`上下文` 模式一次性提交所选范围，`深度检索` 模式让模型自行调用
+  只读工具（列会话 / 全文检索 / 按时间取消息 / 统计），全程流式输出。
+
+## 架构与格式
+
+- [架构说明](docs/ARCHITECTURE.md)：分层、边界、关键决策与偏离
+- [归档格式](docs/ARCHIVE-FORMAT.md)：跨层唯一契约与版本演进规则
+- [设计规范](docs/DESIGN.md)：颜色、间距、组件与交互规范
+
+```
+internal/source   适配器（唯一接触原始数据库/进程内存的层）
+internal/archive  标准归档（跨层唯一契约）
+internal/index    索引与查询（不 import 任何来源包）
+internal/ai       OpenAI 兼容客户端 + 上下文构建 + 工具循环
+internal/server   本地 HTTP/SSE
+internal/app      装配层（构造函数注入，无全局状态）
+web               React 19 + TS + Tailwind + Vite
+```
+
+## 构建
+
+需要 Go 1.21+、gcc（`go-sqlite3` / `go-silk` / `go-lame` 是 cgo）、Node 18+。
+
+```powershell
+# 一键：构建前端 + 单文件 exe
+.\build.ps1 -WithWeb
+
+# 只重建后端（复用已有前端产物）
+.\build.ps1 -SkipWeb
+```
+
+产物是 `dist\chat-analyze.exe`，前端通过 `go:embed` 打进二进制，单文件即可运行。
+
+开发界面时：先 `.\dist\chat-analyze.exe serve -data .\data`，再在 `web/` 下 `npm run dev`
+（vite 已配置把 `/api` 与 `/media` 代理到 `127.0.0.1:8099`）。
+
+生成示例数据（不含真实聊天记录）：
+
+```powershell
+go run -tags sqlite_fts5 ./cmd/mkfixture -out ./data
+```
+
+## 当前支持与已知限制
+
+| 来源 | 支持 | 说明 |
+| --- | --- | --- |
+| 微信 3.x | 发现、密钥（DLL 扫描 / 内存扫描 / 缓存）、解密、文本/图片/视频/文件/语音 | 表情与部分富媒体按占位符展示 |
+| 微信 4.x | 发现、Config.Cipher 密钥、多库解密、zstd 正文、图片 V2 解密、wxgf→JPEG | 语音消息暂只保留占位符 |
+| 钉钉 V2 / V3 | 目录与 UID 探测、PBKDF2 密钥推导、AES 页解密（含 WAL 校验和重建）、会话与消息 | 附件以本地缓存路径为准，未缓存的不导出 |
+
+尚未实现（按优先级）：
+
+1. 微信 4.x 语音还原（`msg/media` 目录的 silk 文件定位）
+2. 向量语义检索（当前只有 FTS5 全文检索）
+3. macOS / Linux（核心模型已与平台解耦，但密钥提取与 DPAPI 是 Windows 专用）
+4. 报告导出（Markdown/PDF）与定时分析
+
+## 隐私与免责
+
+- 服务只监听 `127.0.0.1`，CORS 只放行 localhost；归档内不写本机绝对路径。
+- 密钥与 API Key 使用 DPAPI 加密，绑定当前 Windows 账户；日志不打印密钥与消息正文。
+- 分析时聊天内容**会**发送到你配置的第三方模型服务，请自行评估隐私与合规风险。
+- 本项目仅供学习与研究使用。请务必在获得账号所有人授权的前提下使用，
+  不得用于侵犯他人隐私或任何违法用途。因使用本软件造成的任何后果由使用者自行承担。

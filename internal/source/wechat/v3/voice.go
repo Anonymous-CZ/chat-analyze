@@ -1,0 +1,57 @@
+package v3
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// VoiceData 返回某条语音的原始 silk 字节。
+//
+// 3.x 把语音存在 MediaMSG*.db 的 Media 表里：Key 是文件标识，Reserved0 是 MsgSvrID。
+// 表里没有索引，因此第一次调用时全量扫一遍建立 svrId -> (db, key) 的映射，
+// 之后按 key 精确取。语音条数通常在万级，一次扫描可接受。
+func (r *Reader) VoiceData(msgSvrID int64) ([]byte, error) {
+	r.voiceOnce.Do(r.buildVoiceIndex)
+
+	r.voiceMu.Lock()
+	ref, ok := r.voiceIdx[msgSvrID]
+	r.voiceMu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("未找到语音 %d（微信可能未缓存该条语音）", msgSvrID)
+	}
+
+	var buf []byte
+	if err := ref.db.QueryRow(`select Buf from Media where Key=?;`, ref.key).Scan(&buf); err != nil {
+		return nil, err
+	}
+	if len(buf) == 0 {
+		return nil, fmt.Errorf("语音 %d 内容为空", msgSvrID)
+	}
+	return buf, nil
+}
+
+func (r *Reader) buildVoiceIndex() {
+	r.voiceMu.Lock()
+	r.voiceIdx = map[int64]voiceRef{}
+	r.voiceMu.Unlock()
+
+	for _, db := range r.media {
+		rows, err := db.Query(`select Key, Reserved0 from Media;`)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var key string
+			var svrID sql.NullInt64
+			if err := rows.Scan(&key, &svrID); err != nil || !svrID.Valid {
+				continue
+			}
+			r.voiceMu.Lock()
+			if _, dup := r.voiceIdx[svrID.Int64]; !dup {
+				r.voiceIdx[svrID.Int64] = voiceRef{db: db, key: key}
+			}
+			r.voiceMu.Unlock()
+		}
+		rows.Close()
+	}
+}

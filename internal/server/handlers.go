@@ -1,0 +1,171 @@
+package server
+
+import (
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/chenz/chat-analyze/internal/archive"
+	"github.com/chenz/chat-analyze/internal/index"
+)
+
+func filterOf(r *http.Request) index.Filter {
+	q := r.URL.Query()
+	return index.Filter{Source: q.Get("source"), Account: q.Get("account")}
+}
+
+// handleMeta 下发前端需要的全部静态元数据。
+//
+// 消息类型的中文名只在这里出现一次，前端不再维护第二份映射表。
+func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"info":    s.svc.Info(),
+		"kinds":   s.svc.Kinds(),
+		"sources": s.svc.Sources(),
+		"schema":  archive.SchemaVersion,
+	})
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	st, at := s.svc.LastSync()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"info":     s.svc.Info(),
+		"lastSync": st,
+		"syncedAt": at,
+	})
+}
+
+func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.svc.Index().Accounts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts})
+}
+
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	limit := queryInt(r, "limit", 300)
+	sessions, err := s.svc.Index().Sessions(filterOf(r), limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "count": len(sessions)})
+}
+
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.URL.Query().Get("session")
+	if sessionID == "" {
+		writeError(w, http.StatusBadRequest, "缺少 session 参数")
+		return
+	}
+	before := queryInt64(r, "before", 0)
+	limit := queryInt(r, "limit", 200)
+
+	msgs, err := s.svc.Index().Messages(filterOf(r), sessionID, before, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "count": len(msgs)})
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"hits": []any{}, "count": 0})
+		return
+	}
+	limit := queryInt(r, "limit", 100)
+	hits, err := s.svc.Index().Search(filterOf(r), q, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hits": hits, "count": len(hits)})
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	ov, err := s.svc.Index().Overview(filterOf(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ov)
+}
+
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	rebuild := r.URL.Query().Get("rebuild") == "1"
+	var (
+		st  index.Stats
+		err error
+	)
+	if rebuild {
+		st, err = s.svc.Rebuild(r.Context())
+	} else {
+		st, err = s.svc.Sync(r.Context())
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// handleMedia 提供归档内的媒体文件，支持 Range（视频可拖动）。
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/media/")
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) < 3 {
+		writeError(w, http.StatusBadRequest, "路径格式应为 /media/<source>/<account>/<相对路径>")
+		return
+	}
+	src, account, rel := parts[0], parts[1], parts[2]
+
+	full, err := s.svc.ResolveMedia(src, account, rel)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	// 归档根下的相对路径必须合法，防止 ../ 穿越到用户磁盘任意位置。
+	dir := s.svc.ArchiveDir(src, account)
+	if _, err := archive.Resolve(dir, rel); err != nil {
+		writeError(w, http.StatusForbidden, "非法的媒体路径")
+		return
+	}
+	st, err := os.Stat(full)
+	if err != nil || st.IsDir() {
+		writeError(w, http.StatusNotFound, "文件不存在")
+		return
+	}
+
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, full)
+}
+
+func queryInt(r *http.Request, key string, def int) int {
+	v := r.URL.Query().Get(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
+
+func queryInt64(r *http.Request, key string, def int64) int64 {
+	v := r.URL.Query().Get(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return def
+	}
+	return n
+}

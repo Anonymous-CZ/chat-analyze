@@ -1,0 +1,291 @@
+package v3
+
+import (
+	"crypto/md5"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/chenz/chat-analyze/internal/model"
+	"github.com/chenz/chat-analyze/internal/source/wechat/wxmsg"
+)
+
+const pageSize = 2000
+
+// Messages 流式遍历一个会话的全部消息（按 localId 升序，跨库顺序不保证全局有序）。
+func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error {
+	query := `select localId, ifnull(MsgSvrID,0), ifnull(Type,0), ifnull(SubType,0), ifnull(IsSender,0),
+	                 ifnull(CreateTime,0), ifnull(Sequence,0), ifnull(StrTalker,''),
+	                 ifnull(StrContent,''), ifnull(BytesExtra,'')
+	          from MSG where StrTalker=? and localId>? order by localId asc limit ?;`
+
+	// BytesExtra 是 BLOB，用 []byte 承接；不同版本可能缺失该列，失败时退化为不带该列。
+	planB := `select localId, ifnull(MsgSvrID,0), ifnull(Type,0), ifnull(SubType,0), ifnull(IsSender,0),
+	                 ifnull(CreateTime,0), ifnull(Sequence,0), ifnull(StrTalker,''), ifnull(StrContent,'')
+	          from MSG where StrTalker=? and localId>? order by localId asc limit ?;`
+
+	for _, db := range r.msg {
+		var lastID int64
+		useB := false
+		for {
+			var rows *sql.Rows
+			var err error
+			if useB {
+				rows, err = db.Query(planB, sessionID, lastID, pageSize)
+			} else {
+				rows, err = db.Query(query, sessionID, lastID, pageSize)
+			}
+			if err != nil {
+				if !useB {
+					useB = true
+					continue
+				}
+				return fmt.Errorf("查询会话 %s 失败: %w", sessionID, err)
+			}
+
+			n := 0
+			for rows.Next() {
+				var localID, serverID, seq, createAt int64
+				var msgType, subType, isSender int
+				var talker, content string
+				var rawExtra []byte
+
+				var scanErr error
+				if useB {
+					scanErr = rows.Scan(&localID, &serverID, &msgType, &subType, &isSender,
+						&createAt, &seq, &talker, &content)
+				} else {
+					scanErr = rows.Scan(&localID, &serverID, &msgType, &subType, &isSender,
+						&createAt, &seq, &talker, &content, &rawExtra)
+				}
+				if scanErr != nil {
+					continue
+				}
+				n++
+				lastID = localID
+
+				msg := r.wrapMessage(sessionID, localID, serverID, msgType, subType, isSender,
+					createAt, seq, content, rawExtra)
+				if err := fn(msg); err != nil {
+					rows.Close()
+					return err
+				}
+			}
+			rows.Close()
+			if n < pageSize {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Reader) wrapMessage(talker string, localID, serverID int64, msgType, subType, isSender int,
+	createAt, seq int64, content string, rawExtra []byte) model.Message {
+
+	isGroup := strings.HasSuffix(talker, "@chatroom")
+	// 群聊正文带 "发送人:\n" 前缀。
+	if isGroup {
+		if i := strings.Index(content, ":\n"); i > 0 && i < 128 {
+			content = content[i+2:]
+		}
+	}
+
+	senderID := talker
+	if isGroup || isSender == 1 {
+		if id := bytesExtraSender(rawExtra); id != "" {
+			senderID = id
+		}
+	}
+	if isSender == 1 {
+		senderID = r.self.ID
+	}
+	info := r.userInfo(senderID)
+	if senderID == r.self.ID {
+		info = r.self
+	}
+
+	m := model.Message{
+		ID:         fmt.Sprintf("msg3-%d-%d", localID, serverID),
+		Source:     "wechat",
+		Account:    r.account,
+		SessionID:  talker,
+		Seq:        seq,
+		SentAt:     unixTime(createAt),
+		SenderID:   senderID,
+		SenderName: info.Name,
+		IsSelf:     isSender == 1,
+		Kind:       wxmsg.KindOf(msgType, subType),
+		Text:       content,
+		Extra:      map[string]string{"wechat:type": fmt.Sprint(msgType)},
+	}
+	if serverID > 0 {
+		m.Extra["wechat:svrId"] = fmt.Sprint(serverID)
+	}
+
+	parseContent(&m, subType, rawExtra, r)
+	return m
+}
+
+func unixTime(sec int64) time.Time {
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0).Local()
+}
+
+func kindOfSession(msgType, subType int) model.Kind { return wxmsg.KindOf(msgType, subType) }
+
+func talkerMD5(talker string) string {
+	sum := md5.Sum([]byte(talker))
+	return hex.EncodeToString(sum[:])
+}
+
+// parseContent 解析 3.x 消息内容并定位附件。
+//
+// 3.x 的图片/视频/文件原文件分散在 FileStorage 下，文件名通常是内容 md5，
+// 因此先用 XML 里的 md5 精确匹配，匹配不到再退回 BytesExtra 给出的路径。
+func parseContent(m *model.Message, subType int, rawExtra []byte, r *Reader) {
+	month := ""
+	if !m.SentAt.IsZero() {
+		month = m.SentAt.Format("2006-01")
+	}
+	content := strings.TrimSpace(m.Text)
+
+	var doc *wxmsg.Node
+	if strings.HasPrefix(content, "<") {
+		doc, _ = wxmsg.Parse(content)
+	}
+	if doc == nil {
+		if m.Kind == model.KindVoice {
+			if svr := m.Extra["wechat:svrId"]; svr != "" {
+				m.Text = ""
+			}
+		}
+		return
+	}
+
+	switch m.Kind {
+	case model.KindImage:
+		md5v := doc.Attribute("/msg/img", "md5")
+		if md5v == "" {
+			md5v = doc.Attribute("/msg/img", "originsourcemd5")
+		}
+		m.Text = ""
+		dirs := []string{
+			filepath.ToSlash(filepath.Join("FileStorage", "MsgAttach", talkerMD5(m.SessionID), "Image", month)),
+			filepath.ToSlash(filepath.Join("FileStorage", "Image", month)),
+			filepath.ToSlash(filepath.Join("FileStorage", "Image")),
+		}
+		if f := r.findByPrefix(dirs, md5v); f != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: f})
+		} else if p := bytesExtraPath(rawExtra); p != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: p})
+		}
+
+	case model.KindVideo:
+		md5v := doc.Attribute("/msg/videomsg", "md5")
+		m.Text = ""
+		dirs := []string{
+			filepath.ToSlash(filepath.Join("FileStorage", "Video", month)),
+			filepath.ToSlash(filepath.Join("FileStorage", "Video")),
+		}
+		if f := r.findByPrefix(dirs, md5v); f != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "video", Path: f})
+		}
+
+	case model.KindVoice:
+		m.Text = ""
+		// 语音原始 silk 存在 MediaMSG*.db，导出层按 svrId 取字节转 MP3。
+
+	case model.KindSticker:
+		// 3.x 表情多为 CDN 资源，本地命中率低；保留占位符交给前端展示。
+		m.Text = ""
+
+	case model.KindFile:
+		name := doc.Attribute("/msg/appmsg", "title")
+		if name == "" {
+			name = doc.Val("/msg/appmsg/title")
+		}
+		m.Text = name
+		if p := bytesExtraPath(rawExtra); p != "" && strings.Contains(p, "FileStorage") {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "file", Path: p, FileName: name})
+		}
+
+	case model.KindText, model.KindQuote, model.KindLink, model.KindTransfer,
+		model.KindRedPacket, model.KindMiniProgram, model.KindMusic,
+		model.KindChannel, model.KindForward, model.KindCard:
+		parseAppMsg(m, doc)
+
+	case model.KindSystem, model.KindRecall:
+		if m.Kind == model.KindRecall {
+			m.Text = ""
+		}
+	}
+
+	_ = subType
+}
+
+func parseAppMsg(m *model.Message, doc *wxmsg.Node) {
+	appType := doc.Val("/msg/appmsg/type")
+	if appType != "" {
+		m.Extra["wechat:appType"] = appType
+	}
+	title := doc.Val("/msg/appmsg/title")
+	des := doc.Val("/msg/appmsg/des")
+	url := doc.Val("/msg/appmsg/url")
+
+	switch m.Kind {
+	case model.KindLink:
+		m.Text = strings.TrimSpace(strings.Join(nonEmpty(title, des), "\n"))
+		m.Extra["wechat:url"] = url
+	case model.KindQuote:
+		m.Text = title
+		m.Quote = &model.Quote{
+			Sender: doc.Val("/msg/appmsg/refermsg/displayname"),
+			Text:   doc.Val("/msg/appmsg/refermsg/content"),
+		}
+	case model.KindTransfer:
+		m.Text = doc.Val("/msg/appmsg/wcpayinfo/feedesc")
+	default:
+		if title != "" {
+			m.Text = title
+		} else if des != "" {
+			m.Text = des
+		} else {
+			m.Text = doc.InnerText()
+		}
+	}
+	if url != "" {
+		m.Extra["wechat:url"] = url
+	}
+}
+
+// findByPrefix 在候选目录里找以 prefix 开头的文件，返回相对账号目录的路径。
+func (r *Reader) findByPrefix(dirs []string, prefix string) string {
+	if prefix == "" {
+		return ""
+	}
+	lp := strings.ToLower(prefix)
+	for _, dir := range dirs {
+		for _, name := range r.listDir(dir) {
+			if strings.HasPrefix(strings.ToLower(name), lp) {
+				return filepath.ToSlash(filepath.Join(dir, name))
+			}
+		}
+	}
+	return ""
+}
+
+func nonEmpty(vals ...string) []string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}

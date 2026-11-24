@@ -1,0 +1,135 @@
+package index
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/chenz/chat-analyze/internal/archive"
+	"github.com/chenz/chat-analyze/internal/model"
+)
+
+func TestSegmentKeepsHanCharsSeparated(t *testing.T) {
+	got := Segment("项目排期v2群")
+	for _, want := range []string{"项", "目", "排", "期", "v2", "群"} {
+		if !contains(got, want) {
+			t.Errorf("Segment(%q) = %q，缺少 %q", "项目排期v2群", got, want)
+		}
+	}
+}
+
+func TestFTSQueryQuotesAnds(t *testing.T) {
+	q := FTSQuery("索引 体积")
+	if q != `"索" AND "引" AND "体" AND "积"` {
+		t.Fatalf("FTSQuery = %q", q)
+	}
+	if FTSQuery("   ") != "" {
+		t.Fatal("空白输入应返回空查询")
+	}
+	// 语法字符必须被引号吞掉，否则 SQLite 会报语法错误。
+	if got := FTSQuery(`a"b*`); contains(got, "*") != false {
+		t.Fatalf("未清洗 FTS 语法字符: %q", got)
+	}
+}
+
+func TestSyncAndSearch(t *testing.T) {
+	root := t.TempDir()
+
+	// 造一份最小归档：两个会话、三条消息，其中一条包含「索引」。
+	target := filepath.Join(root, "wechat", "demo")
+	w, err := archive.NewWriter(target, archive.Manifest{
+		Source: "wechat", Account: "demo", Full: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Hour)
+	sessions := []model.Session{
+		{ID: "s1", Source: "wechat", Account: "demo", Name: "张三", LastAt: at, Messages: 2},
+		{ID: "s2", Source: "wechat", Account: "demo", Name: "李四", LastAt: at, Messages: 1},
+	}
+	for _, s := range sessions {
+		if err := w.WriteSession(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	texts := []struct {
+		sid  string
+		text string
+	}{{"s1", "这版方案没问题"}, {"s1", "索引体积不是问题"}, {"s2", "明天补测试用例"}}
+	for i, item := range texts {
+		if err := w.WriteMessage(model.Message{
+			ID: "m" + string(rune('0'+i)), Source: "wechat", Account: "demo",
+			SessionID: item.sid, Seq: int64(i), SentAt: at.Add(time.Duration(i) * time.Minute),
+			Kind: model.KindText, Text: item.text, SenderName: "张三",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := Open(filepath.Join(root, "index", "test.fts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+
+	st, err := idx.Sync(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Archives != 1 || st.Messages != 3 {
+		t.Fatalf("同步统计不符: %+v", st)
+	}
+
+	// 两字中文即可命中。
+	hits, err := idx.Search(Filter{}, "索引", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("检索命中 %d 条，期望 1", len(hits))
+	}
+	if hits[0].SessionName != "张三" {
+		t.Fatalf("命中会话名错误: %q", hits[0].SessionName)
+	}
+
+	// 融合视图把两个会话都列出来。
+	list, err := idx.Sessions(Filter{Source: "mix"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("融合会话 %d 个，期望 2", len(list))
+	}
+
+	// 再次同步应整段跳过（增量）。
+	st2, err := idx.Sync(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.Skipped != 1 || st2.Messages != 0 {
+		t.Fatalf("增量同步未跳过: %+v", st2)
+	}
+
+	ov, err := idx.Overview(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Messages != 3 || ov.Sessions != 2 {
+		t.Fatalf("概览统计错误: %+v", ov)
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

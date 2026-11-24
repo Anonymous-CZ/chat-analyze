@@ -1,0 +1,44 @@
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* 中文不做大写转换与字距调整 */
+  * {
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  /* 数字列对齐：时间、计数、体积 */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+}
+
+@layer components {
+  /* 消息正文：中英混排 1.6 行高，最大 68ch */
+  .prose-msg {
+    @apply text-body text-primary;
+    line-height: 1.6;
+    max-width: 68ch;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  /* 单行截断 */
+  .truncate-1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* 分区标题 */
+  .section-label {
+    @apply text-micro uppercase text-tertiary;
+    letter-spacing: 0.04em;
+  }
+}

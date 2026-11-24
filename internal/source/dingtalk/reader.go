@@ -1,0 +1,340 @@
+package dingtalk
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/chenz/chat-analyze/internal/model"
+)
+
+// Reader 读取已解密的钉钉数据库。
+type Reader struct {
+	db       *sql.DB
+	account  string
+	selfUID  string
+	users    map[string]userRow
+	usersMux sync.RWMutex
+
+	tableOnce sync.Once
+	tableMap  map[string]string // cid -> tbmsg_NNN
+	tableErr  error
+}
+
+type userRow struct {
+	Nick     string
+	RealName string
+	AvatarID string
+}
+
+// Open 打开解密后的 dingtalk.db。
+func Open(dbPath, account string) (*Reader, error) {
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite3", dbPath+"?mode=ro&_busy_timeout=5000")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	r := &Reader{db: db, account: account, users: map[string]userRow{}}
+	r.loadUsers()
+	return r, nil
+}
+
+// Close 释放句柄。
+func (r *Reader) Close() error { return r.db.Close() }
+
+func (r *Reader) loadUsers() {
+	rows, err := r.db.Query(`select ifnull(uid,''), ifnull(nick,''), ifnull(realName,''), ifnull(iconMediaId,'') from tbuser_profile_v2;`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	r.usersMux.Lock()
+	defer r.usersMux.Unlock()
+	for rows.Next() {
+		var uid, nick, real, avatar string
+		if err := rows.Scan(&uid, &nick, &real, &avatar); err != nil {
+			continue
+		}
+		r.users[uid] = userRow{Nick: nick, RealName: real, AvatarID: avatar}
+	}
+}
+
+func (r *Reader) userName(uid string) string {
+	r.usersMux.RLock()
+	defer r.usersMux.RUnlock()
+	if u, ok := r.users[uid]; ok {
+		if u.RealName != "" {
+			return u.RealName
+		}
+		if u.Nick != "" {
+			return u.Nick
+		}
+	}
+	return uid
+}
+
+// Self 返回本人（钉钉库里没有稳定的「我」，用出现最多的非发送方推断代价太高，
+// 因此这里退化为空，由消息的 creatorType 判断是否本人发言）。
+func (r *Reader) Self() model.Member {
+	return model.Member{ID: r.selfUID, Name: r.account}
+}
+
+// Conversations 列出会话。
+func (r *Reader) Conversations() ([]model.Session, error) {
+	rows, err := r.db.Query(`select cid, ifnull(type,1), ifnull(title,''), ifnull(memberCount,0),
+		ifnull(lastModify,0), ifnull(createAt,0), ifnull(extension,'')
+		from tbconversation where ifnull(status,1)=1;`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []model.Session
+	for rows.Next() {
+		var cid, title, ext string
+		var convType, members, lastModify, createAt int64
+		if err := rows.Scan(&cid, &convType, &title, &members, &lastModify, &createAt, &ext); err != nil {
+			continue
+		}
+		if cid == "" {
+			continue
+		}
+		if title == "" {
+			title = cid
+		}
+		st := model.SessionPrivate
+		if members > 2 {
+			st = model.SessionGroup
+		}
+		ts := lastModify
+		if ts == 0 {
+			ts = createAt
+		}
+		out = append(out, model.Session{
+			ID:          cid,
+			Source:      "dingtalk",
+			Account:     r.account,
+			Name:        title,
+			Type:        st,
+			MemberCount: int(members),
+			LastAt:      unixMillis(ts),
+		})
+	}
+	return out, rows.Err()
+}
+
+func (r *Reader) buildTableMap() {
+	r.tableMap = map[string]string{}
+	for i := 0; i < 128; i++ {
+		table := fmt.Sprintf("tbmsg_%03d", i)
+		rows, err := r.db.Query(fmt.Sprintf(`select distinct cid from "%s";`, table))
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var cid string
+			if err := rows.Scan(&cid); err == nil && cid != "" {
+				if _, ok := r.tableMap[cid]; !ok {
+					r.tableMap[cid] = table
+				}
+			}
+		}
+		rows.Close()
+	}
+}
+
+// Messages 流式遍历一个会话的消息。
+func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
+	r.tableOnce.Do(r.buildTableMap)
+	table, ok := r.tableMap[cid]
+	if !ok {
+		return nil
+	}
+
+	rows, err := r.db.Query(fmt.Sprintf(
+		`select * from "%s" where cid=? and ifnull(recallStatus,0)=0 order by createdAt asc;`, table), cid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			continue
+		}
+		row := make(map[string]any, len(cols))
+		for i, c := range cols {
+			row[c] = vals[i]
+		}
+		msg := r.wrapRow(row)
+		if err := fn(msg); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (r *Reader) wrapRow(row map[string]any) model.Message {
+	mid := asString(row["mid"])
+	if mid == "" {
+		mid = fmt.Sprintf("%v", row["primaryKey"])
+	}
+	senderID := asString(row["senderId"])
+	creatorType := asInt(row["creatorType"])
+	isSelf := creatorType == 1
+
+	m := model.Message{
+		ID:         "dt-" + mid,
+		Source:     "dingtalk",
+		Account:    r.account,
+		SessionID:  asString(row["cid"]),
+		Seq:        asInt(row["createdAt"]),
+		SentAt:     unixMillis(asInt(row["createdAt"])),
+		SenderID:   senderID,
+		SenderName: r.userName(senderID),
+		IsSelf:     isSelf,
+		Extra:      map[string]string{},
+	}
+
+	contentType := asInt(row["contentType"])
+	content := parseContentJSON(asString(row["content"]))
+	m.Kind = kindOfContent(int(contentType))
+	m.Text = textOf(int(contentType), content)
+	if contentType != 0 {
+		m.Extra["dingtalk:contentType"] = fmt.Sprint(contentType)
+	}
+
+	// 图片本地文件：im_image_info 里同时有 url 与 local_path，本地存在优先。
+	if m.Kind == model.KindImage {
+		if paths := r.imagePaths(m.SessionID, mid); len(paths) > 0 {
+			for _, p := range paths {
+				m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: p})
+			}
+		}
+	}
+	if m.Kind == model.KindFile {
+		if name := firstString(content, "fileName", "name", "title"); name != "" {
+			m.Text = name
+		}
+	}
+	if m.Kind == model.KindQuote {
+		m.Quote = &model.Quote{
+			Sender: firstString(content, "senderName", "displayName"),
+			Text:   firstString(content, "quoteText", "text", "content"),
+		}
+	}
+	if isSelf {
+		m.Extra["dingtalk:self"] = "1"
+	}
+	return m
+}
+
+func (r *Reader) imagePaths(cid, mid string) []string {
+	rows, err := r.db.Query(
+		`select ifnull(local_path,'') from im_image_info where cid=? and mid=?;`, cid, mid)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil || p == "" {
+			continue
+		}
+		if st, err := os.Stat(p); err != nil || st.IsDir() || st.Size() < 500 {
+			continue
+		}
+		out = append(out, path.Clean(filepathToSlash(p)))
+	}
+	return out
+}
+
+func filepathToSlash(p string) string { return strings.ReplaceAll(p, "\\", "/") }
+
+func unixMillis(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	// 钉钉存的是毫秒；兼容偶发的秒级值。
+	if ms < 1e11 {
+		return time.Unix(ms, 0).Local()
+	}
+	return time.UnixMilli(ms).Local()
+}
+
+func asString(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case []byte:
+		return string(t)
+	default:
+		return fmt.Sprint(t)
+	}
+}
+
+func asInt(v any) int64 {
+	switch t := v.(type) {
+	case nil:
+		return 0
+	case int64:
+		return t
+	case int:
+		return int64(t)
+	case float64:
+		return int64(t)
+	case []byte:
+		var n int64
+		fmt.Sscan(string(t), &n)
+		return n
+	case string:
+		var n int64
+		fmt.Sscan(t, &n)
+		return n
+	}
+	return 0
+}
+
+// parseContentJSON 钉钉消息正文是 JSON；解析失败时把原文当作 text。
+func parseContentJSON(raw string) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return map[string]any{}
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err == nil {
+		return m
+	}
+	return map[string]any{"text": raw}
+}
+
+func firstString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if s := asString(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}

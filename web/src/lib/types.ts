@@ -1,0 +1,146 @@
+// 与 Go 侧 internal/model、internal/index 的 JSON 结构一一对应。
+// 服务端是唯一真相：类型文案、来源列表都由 /api/meta 下发，前端不硬编码。
+
+export interface KindSpec {
+  kind: string;
+  label: string;
+  category: "text" | "media" | "rich" | "system";
+  icon: string;
+  searchable: boolean;
+  placeholder: string;
+}
+
+export interface SourceMeta {
+  id: string;
+  displayName: string;
+}
+
+export interface Info {
+  version: string;
+  buildTime: string;
+  startedAt: string;
+  dataRoot: string;
+  indexPath: string;
+  ffmpegOk: boolean;
+}
+
+export interface Meta {
+  info: Info;
+  kinds: KindSpec[];
+  sources: SourceMeta[];
+  schema: number;
+}
+
+export interface Attachment {
+  type: string;
+  path: string;
+  fileName?: string;
+  mime?: string;
+  size?: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  thumb?: string;
+}
+
+export interface Quote {
+  messageId?: string;
+  sender?: string;
+  kind?: string;
+  text?: string;
+}
+
+export interface Message {
+  id: string;
+  source: string;
+  account: string;
+  sessionId: string;
+  seq: number;
+  sentAt: string;
+  senderId?: string;
+  senderName?: string;
+  isSelf?: boolean;
+  kind: string;
+  text?: string;
+  quote?: Quote;
+  attachments?: Attachment[];
+  extra?: Record<string, string>;
+}
+
+export interface Member {
+  id: string;
+  name?: string;
+  remark?: string;
+  avatar?: string;
+  isSelf?: boolean;
+}
+
+export interface Session {
+  id: string;
+  source: string;
+  account: string;
+  name: string;
+  remark?: string;
+  type: string;
+  avatar?: string;
+  memberCount?: number;
+  lastAt: string;
+  lastText?: string;
+  lastKind?: string;
+  messages: number;
+  members?: Member[];
+}
+
+export interface Hit {
+  message: Message;
+  sessionName: string;
+  source: string;
+}
+
+export interface KindBucket {
+  kind: string;
+  label: string;
+  count: number;
+}
+
+export interface MonthBucket {
+  month: string;
+  count: number;
+}
+
+export interface Overview {
+  messages: number;
+  sessions: number;
+  sources: Record<string, number>;
+  firstAt: string;
+  lastAt: string;
+  monthly: MonthBucket[] | null;
+  kinds: KindBucket[] | null;
+  topSessions: Session[] | null;
+  indexSizeKb: number;
+}
+
+export interface AccountRef {
+  source: string;
+  account: string;
+  sessions: number;
+  lastAt: string;
+}
+
+export interface ModelView {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  contextWindow: number;
+  reasoning?: string;
+  hasKey: boolean;
+}
+
+export interface SyncStats {
+  archives: number;
+  skipped: number;
+  sessions: number;
+  messages: number;
+  elapsedMs: number;
+}

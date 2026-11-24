@@ -1,0 +1,39 @@
+# 构建产物
+/dist/
+/build/bin/
+/build/*
+!/build/README.md
+*.exe
+*.test
+
+# 前端
+/web/node_modules/
+/web/dist/
+# webdist 只保留占位 index.html（保证 go:embed 能编译）；其余是构建产物，不入库
+/internal/server/webdist/*
+!/internal/server/webdist/index.html
+
+# 运行期数据，严禁入库
+/data/
+/logs/
+*.log
+*.fts.db
+*.fts.db-shm
+*.fts.db-wal
+
+# 真实聊天数据只允许放这里，必须忽略
+/testdata/real/
+
+# 本地配置与密钥
+config.json
+keys.txt
+ai.json
+.env
+.env.local
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
