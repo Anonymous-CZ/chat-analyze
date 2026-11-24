@@ -2,12 +2,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -27,9 +29,16 @@ var (
 
 func main() {
 	log.SetFlags(log.Ltime)
+
+	// 双击运行（没有参数）：直接一键启动，而不是打印帮助后立刻退出。
+	// 双击时控制台窗口在进程结束后就消失，所以出错必须停下来等用户看清。
 	if len(os.Args) < 2 {
-		usage()
-		os.Exit(1)
+		if err := cmdServe(nil, true); err != nil {
+			fmt.Fprintln(os.Stderr, "\n启动失败:", err)
+			pause()
+			os.Exit(1)
+		}
+		return
 	}
 
 	cmd := os.Args[1]
@@ -61,6 +70,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "错误:", err)
 		os.Exit(1)
 	}
+}
+
+// pause 只在真正的控制台里等待回车：
+// 双击运行时窗口会随进程退出而消失，停一下才能看到错误信息；
+// 被脚本/管道调用时（非字符设备）直接返回，避免卡住自动化流程。
+func pause() {
+	st, err := os.Stdout.Stat()
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return
+	}
+	fmt.Print("按回车键退出…")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
 func usage() {
@@ -221,8 +242,19 @@ func cmdServe(args []string, oneShot bool) error {
 	rebuild := fs.Bool("rebuild", false, "强制重建索引")
 	_ = fs.Parse(args)
 
+	dataRoot := c.data
+	explicitData := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "data" {
+			explicitData = true
+		}
+	})
+	if !explicitData {
+		dataRoot = resolveDataRoot(c.data)
+	}
+
 	svc, err := app.New(app.Config{
-		DataRoot:   c.data,
+		DataRoot:   dataRoot,
 		FFmpegPath: c.ffmpeg,
 		Version:    version,
 		BuildTime:  buildTime,
@@ -247,6 +279,15 @@ func cmdServe(args []string, oneShot bool) error {
 	fmt.Printf("索引就绪：%d 个归档（跳过 %d），%d 条消息，用时 %dms\n",
 		st.Archives, st.Skipped, st.Messages, st.ElapsedMS)
 
+	if st.Archives == 0 {
+		fmt.Printf("\n还没有可用的归档：%s 下是空的。\n", svc.Info().DataRoot)
+		fmt.Println("下一步：")
+		fmt.Println("  1) chat-analyze.exe list                    查看本机可导出的账号")
+		fmt.Println("  2) chat-analyze.exe export -out .\\data      导出为归档（4.x 建议管理员权限）")
+		fmt.Println("  3) 再双击本程序，或执行 chat-analyze.exe up")
+		fmt.Println("浏览器已经打开，但当前没有数据显示。\n")
+	}
+
 	addr := c.addr
 	srv := server.New(svc, log.Default())
 	httpSrv, err := srv.Listen(addr)
@@ -262,7 +303,7 @@ func cmdServe(args []string, oneShot bool) error {
 			fmt.Println("已打开浏览器:", url)
 		}
 	}
-	fmt.Println("按 Ctrl+C 退出")
+	fmt.Println("按 Ctrl+C 退出；关闭这个窗口会同时停止本地服务")
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -273,6 +314,51 @@ func cmdServe(args []string, oneShot bool) error {
 	defer cc()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	return nil
+}
+
+// resolveDataRoot 在没显式指定 -data 时找一个真正有归档的目录。
+//
+// 双击运行时工作目录是 exe 所在目录（通常是 dist\），而开发时数据往往在
+// 仓库根的 data\。依次尝试「工作目录 → 上级目录」可以同时照顾两种场景。
+func resolveDataRoot(def string) string {
+	if hasArchives(def) {
+		return def
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return def
+	}
+	parent := filepath.Join(filepath.Dir(filepath.Dir(exe)), "data")
+	if hasArchives(parent) {
+		return parent
+	}
+	return def
+}
+
+// hasArchives 判断目录下是否存在 <source>/<account>/manifest.json。
+func hasArchives(dir string) bool {
+	srcs, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, src := range srcs {
+		if !src.IsDir() {
+			continue
+		}
+		accounts, err := os.ReadDir(filepath.Join(dir, src.Name()))
+		if err != nil {
+			continue
+		}
+		for _, acc := range accounts {
+			if !acc.IsDir() {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, src.Name(), acc.Name(), "manifest.json")); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func cmdDoctor(args []string) error {
