@@ -52,6 +52,13 @@ func (s *Server) routes() {
 	route("/api/overview", s.handleOverview, http.MethodGet)
 	route("/api/sync", s.handleSync, http.MethodPost)
 
+	route("/api/export/env", s.handleExportEnv, http.MethodGet)
+	route("/api/export/accounts", s.handleExportAccounts, http.MethodGet)
+	route("/api/export/start", s.handleExportStart, http.MethodPost)
+	route("/api/export/events", s.handleExportEvents, http.MethodGet)
+	route("/api/export/cancel", s.handleExportCancel, http.MethodPost)
+	route("/api/export/elevate", s.handleExportElevate, http.MethodPost)
+
 	route("/api/ai/models", s.handleModels, http.MethodGet)
 	route("/api/ai/models/", s.handleModelByPath, http.MethodPost, http.MethodPut, http.MethodDelete)
 	route("/api/ai/analyze", s.handleAnalyze, http.MethodPost)

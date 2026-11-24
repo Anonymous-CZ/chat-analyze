@@ -1,5 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { LayoutDashboard, MessageSquare, Search, Settings, Sparkles } from "lucide-react";
+import {
+  LayoutDashboard,
+  MessageSquare,
+  Search,
+  Settings,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/state";
@@ -89,6 +96,13 @@ export function TopBar() {
           </IconTab>
           <IconTab active={route.name === "chat"} onClick={() => navigate("chat")} label="会话">
             <MessageSquare className="h-3.5 w-3.5" />
+          </IconTab>
+          <IconTab
+            active={route.name === "export"}
+            onClick={() => navigate("export")}
+            label="导出"
+          >
+            <Upload className="h-3.5 w-3.5" />
           </IconTab>
           <IconTab
             active={route.name === "settings"}

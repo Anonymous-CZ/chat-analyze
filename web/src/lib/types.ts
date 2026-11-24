@@ -137,6 +137,62 @@ export interface ModelView {
   hasKey: boolean;
 }
 
+export interface ExportEnv {
+  admin: boolean;
+  dataRoot: string;
+  ffmpegOk: boolean;
+  platform: string;
+  archives: number;
+}
+
+export interface ExportAccount {
+  source: string;
+  id: string;
+  displayName?: string;
+  version?: string;
+  available: boolean;
+  note?: string;
+  exported: boolean;
+}
+
+export interface ExportProgress {
+  phase: string;
+  current: number;
+  total: number;
+  message?: string;
+  err?: string;
+}
+
+export interface ExportEvent {
+  id: number;
+  at: string;
+  kind: "log" | "phase" | "error" | "done";
+  account?: string;
+  text?: string;
+  progress: ExportProgress;
+}
+
+export interface ExportSnapshot {
+  running: boolean;
+  dest: string;
+  total: number;
+  done: number;
+  failed: number;
+  current?: string;
+  phase?: string;
+  message?: string;
+  startedAt?: string;
+  endedAt?: string;
+  nextId: number;
+}
+
+export interface ExportStartInput {
+  accounts: string[];
+  dest?: string;
+  full: boolean;
+  withMedia: boolean;
+}
+
 export interface SyncStats {
   archives: number;
   skipped: number;

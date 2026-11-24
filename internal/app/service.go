@@ -45,6 +45,9 @@ type Service struct {
 	lastSync index.Stats
 	lastAt   time.Time
 	started  time.Time
+
+	// job 管后台导出任务：同一时刻只允许一个，事件按 ID 追加供前端轮询。
+	job exportJob
 }
 
 // New 构造服务：打开索引并做一次增量同步。

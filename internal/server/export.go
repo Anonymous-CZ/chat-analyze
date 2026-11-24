@@ -1,0 +1,77 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"runtime"
+	"strconv"
+
+	"github.com/chenz/chat-analyze/internal/app"
+	"github.com/chenz/chat-analyze/internal/platform"
+)
+
+func (s *Server) handleExportEnv(w http.ResponseWriter, r *http.Request) {
+	st, _ := s.svc.LastSync()
+	writeJSON(w, http.StatusOK, app.ExportEnv{
+		Admin:    platform.IsAdmin(),
+		DataRoot: s.svc.Info().DataRoot,
+		FFmpegOK: s.svc.Info().FFmpegOK,
+		Platform: runtime.GOOS,
+		Archives: st.Archives,
+	})
+}
+
+func (s *Server) handleExportAccounts(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.svc.ExportAccounts(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts, "count": len(accounts)})
+}
+
+func (s *Server) handleExportStart(w http.ResponseWriter, r *http.Request) {
+	var req app.ExportRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	if err := s.svc.StartExport(req); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.svc.ExportSnapshot())
+}
+
+func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
+	since := 0
+	if v := r.URL.Query().Get("since"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			since = n
+		}
+	}
+	events, snap := s.svc.ExportEvents(since)
+	writeJSON(w, http.StatusOK, map[string]any{"events": events, "snapshot": snap})
+}
+
+func (s *Server) handleExportCancel(w http.ResponseWriter, r *http.Request) {
+	s.svc.CancelExport()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleExportElevate 以管理员身份重启自己。
+//
+// 微信 4.x 需要读进程内存取密钥，普通权限下会失败。
+// 提权成功后当前进程立即退出，避免两个实例抢端口。
+func (s *Server) handleExportElevate(w http.ResponseWriter, r *http.Request) {
+	if platform.IsAdmin() {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already": true})
+		return
+	}
+	args := []string{"up", "-data", s.svc.Info().DataRoot}
+	if err := platform.RelaunchAsAdmin(args); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}

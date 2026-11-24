@@ -1,5 +1,10 @@
 import type {
   AccountRef,
+  ExportAccount,
+  ExportEnv,
+  ExportEvent,
+  ExportSnapshot,
+  ExportStartInput,
   Hit,
   Message,
   Meta,
@@ -79,6 +84,38 @@ export const api = {
     ),
 
   models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
+
+  exportEnv: () => getJSON<ExportEnv>("/api/export/env"),
+
+  exportAccounts: () =>
+    getJSON<{ accounts: ExportAccount[]; count: number }>("/api/export/accounts"),
+
+  exportStart: (input: ExportStartInput) =>
+    fetch("/api/export/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }).then(async (r) => {
+      if (!r.ok) {
+        const body = await r.text();
+        throw new Error(errMessage(r.status, body));
+      }
+      return r.json() as Promise<ExportSnapshot>;
+    }),
+
+  exportEvents: (since: number) =>
+    getJSON<{ events: ExportEvent[]; snapshot: ExportSnapshot }>(
+      `/api/export/events?since=${since}`,
+    ),
+
+  exportCancel: () =>
+    fetch("/api/export/cancel", { method: "POST" }).then((r) => r.json()),
+
+  exportElevate: () =>
+    fetch("/api/export/elevate", { method: "POST" }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<{ ok: boolean; already?: boolean }>;
+    }),
 
   saveModel: (input: Record<string, unknown>, id?: string) =>
     fetch(id ? `/api/ai/models/${id}` : "/api/ai/models", {

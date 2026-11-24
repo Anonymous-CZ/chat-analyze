@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Database, MessagesSquare, RefreshCw, Users } from "lucide-react";
+import { ArrowRight, Database, Download, MessagesSquare, RefreshCw, Users } from "lucide-react";
 import { useMemo } from "react";
 import {
   Bar,
@@ -51,13 +51,19 @@ export function OverviewRoute() {
     return (
       <div className="h-[calc(100vh-48px)]">
         <EmptyState
-          title="索引里还没有数据"
-          desc="用 chat-analyze export 导出聊天记录，或检查 data 目录是否指向正确的归档根。"
+          title="还没有数据"
+          desc="点下面的按钮，程序会列出本机可导出的账号，勾选后一键导出。"
           action={
-            <Button variant="primary" size="sm" onClick={() => api.sync(true)}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              重建索引
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="primary" size="sm" onClick={() => navigate("export")}>
+                <Download className="h-3.5 w-3.5" />
+                去导出
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => api.sync(true)}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                重建索引
+              </Button>
+            </div>
           }
         />
       </div>

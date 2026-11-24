@@ -281,11 +281,9 @@ func cmdServe(args []string, oneShot bool) error {
 
 	if st.Archives == 0 {
 		fmt.Printf("\n还没有可用的归档：%s 下是空的。\n", svc.Info().DataRoot)
-		fmt.Println("下一步：")
-		fmt.Println("  1) chat-analyze.exe list                    查看本机可导出的账号")
-		fmt.Println("  2) chat-analyze.exe export -out .\\data      导出为归档（4.x 建议管理员权限）")
-		fmt.Println("  3) 再双击本程序，或执行 chat-analyze.exe up")
-		fmt.Println("浏览器已经打开，但当前没有数据显示。\n")
+		fmt.Println("浏览器打开后会直接进入「导出」页，在那里勾选账号并点开始即可，无需再执行命令。")
+		fmt.Println("也可以手工执行：chat-analyze.exe export -out .\\data（微信 4.x 建议管理员权限）")
+		fmt.Println()
 	}
 
 	addr := c.addr
