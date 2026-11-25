@@ -68,6 +68,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setRoute({ name });
   }, []);
 
+  // 切换来源/账号意味着「当前会话」已经不属于新的筛选范围，
+  // 必须立刻清空，否则会话页会继续显示上一个来源的消息。
+  const pickSource = useCallback((s: string) => {
+    setSource(s);
+    setCurrent(null);
+    setAccount("");
+  }, []);
+
+  const pickAccount = useCallback((a: string) => {
+    setAccount(a);
+    setCurrent(null);
+  }, []);
+
   // ⌘K / Ctrl+K 打开检索，Esc 关闭浮层，/ 聚焦检索。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -90,9 +103,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       route,
       navigate,
       source,
-      setSource,
+      setSource: pickSource,
       account,
-      setAccount,
+      setAccount: pickAccount,
       current,
       setCurrent,
       aiOpen,
@@ -100,7 +113,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       searchOpen,
       setSearchOpen,
     }),
-    [route, navigate, source, account, current, aiOpen, searchOpen],
+    [route, navigate, pickSource, pickAccount, source, account, current, aiOpen, searchOpen],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

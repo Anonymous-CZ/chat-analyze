@@ -126,6 +126,21 @@ export function StickersRoute() {
               </option>
             ))}
           </select>
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={async () => {
+              setBusy("clear");
+              await api.stickerClear();
+              setBusy("");
+              setPicked([]);
+              qc.invalidateQueries({ queryKey: ["stickers"] });
+            }}
+            disabled={busy !== "" || running}
+            title="清空表情库（不影响聊天归档）"
+          >
+            清空
+          </Button>
           <Button variant="secondary" size="md" onClick={runSync} disabled={busy !== "" || running}>
             {busy === "sync" ? <Spinner className="h-3 w-3" /> : <Tag className="h-3.5 w-3.5" />}
             扫描表情

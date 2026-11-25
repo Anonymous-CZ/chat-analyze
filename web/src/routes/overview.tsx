@@ -19,8 +19,18 @@ import { Badge, Button, EmptyState, Panel, Spinner } from "../components/ui";
 
 const PIE_COLORS = ["#6366F1", "#818CF8", "#4F46E5", "#60A5FA", "#34D399", "#FBBF24"];
 
+// Tooltip 必须用 token，不能写死深色：浅色主题下黑底浮层会非常突兀。
+const TOOLTIP_STYLE = {
+  background: "rgb(var(--bg-elevated))",
+  border: "1px solid rgb(var(--border-subtle))",
+  borderRadius: 10,
+  fontSize: 12,
+  boxShadow: "0 8px 24px rgba(0,0,0,.18)",
+  color: "rgb(var(--text-primary))",
+};
+
 export function OverviewRoute() {
-  const { source, account, navigate, setCurrent } = useApp();
+  const { source, account, navigate, setCurrent, setSource, setAccount } = useApp();
 
   const q = useQuery({
     queryKey: ["overview", source, account],
@@ -30,10 +40,16 @@ export function OverviewRoute() {
   const sync = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
   const ov = q.data;
 
-  const monthly = useMemo(
-    () => (ov?.monthly ?? []).map((m) => ({ ...m, label: m.month.slice(5) + "月" })),
-    [ov],
-  );
+  // 跨度大时（例如 7 年 84 个月）标签只显示「年-月」太挤，这里用简写：
+  // 只在 1 月或第一个点标年份，其余标月份，X 轴的 interval 由 recharts 控制间距。
+  const monthly = useMemo(() => {
+    const list = ov?.monthly ?? [];
+    return list.map((m) => ({
+      ...m,
+      // 统一用「年-月」短格式：混用「2020年1月」和「7月」会让轴看起来像乱序。
+      label: `${m.month.slice(2, 4)}-${m.month.slice(5)}`,
+    }));
+  }, [ov]);
   const kinds = useMemo(
     () => (ov?.kinds ?? []).filter((k) => k.count > 0).slice(0, 6),
     [ov],
@@ -47,18 +63,41 @@ export function OverviewRoute() {
     );
   }
 
-  if (!ov || ov.messages === 0) {
+  if (!ov) return null;
+
+  // 空结果有两种完全不同的原因，不能混成一个提示：
+  //   1. 真的没有任何归档 → 引导去导出；
+  //   2. 只是当前筛选（来源/账号）没有数据 → 引导清除筛选。
+  if (ov.messages === 0) {
+    const hasAny = (sync.data?.accounts.length ?? 0) > 0;
     return (
       <div className="h-[calc(100vh-48px)]">
         <EmptyState
-          title="还没有数据"
-          desc="点下面的按钮，程序会列出本机可导出的账号，勾选后一键导出。"
+          title={hasAny ? "当前筛选下没有消息" : "还没有数据"}
+          desc={
+            hasAny
+              ? `已选：${source || "全部来源"} / ${account || "全部账号"}。换一个来源，或清除筛选看全部数据。`
+              : "点下面的按钮，程序会列出本机可导出的账号，勾选后一键导出。"
+          }
           action={
             <div className="flex gap-2">
-              <Button variant="primary" size="sm" onClick={() => navigate("export")}>
-                <Download className="h-3.5 w-3.5" />
-                去导出
-              </Button>
+              {hasAny ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setSource("");
+                    setAccount("");
+                  }}
+                >
+                  清除筛选
+                </Button>
+              ) : (
+                <Button variant="primary" size="sm" onClick={() => navigate("export")}>
+                  <Download className="h-3.5 w-3.5" />
+                  去导出
+                </Button>
+              )}
               <Button variant="secondary" size="sm" onClick={() => api.sync(true)}>
                 <RefreshCw className="h-3.5 w-3.5" />
                 重建索引
@@ -102,12 +141,12 @@ export function OverviewRoute() {
       <div className="mt-4 grid grid-cols-3 gap-4">
         <Panel className="col-span-2 p-5">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-subhead text-primary">近 12 个月消息量</h2>
-            <span className="text-micro text-tertiary">按发送时间统计</span>
+            <h2 className="text-subhead text-primary">月度消息量</h2>
+            <span className="text-micro text-tertiary">全部时间 · 按发送时间统计</span>
           </div>
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthly} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+              <BarChart data={monthly} margin={{ top: 4, right: 8, bottom: 0, left: 8 }}>
                 <defs>
                   <linearGradient id="barFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#818CF8" stopOpacity={0.95} />
@@ -116,19 +155,17 @@ export function OverviewRoute() {
                 </defs>
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: "#6B7280", fontSize: 11 }}
-                  axisLine={{ stroke: "#232938" }}
+                  tick={{ fill: "rgb(var(--text-tertiary))", fontSize: 11 }}
+                  axisLine={{ stroke: "rgb(var(--border-subtle))" }}
                   tickLine={false}
+                  // 跨度可能 80+ 个月：按容器宽度均分，只保留约 9 个刻度，避免标签糊成一条。
+                  interval={Math.max(0, Math.ceil(monthly.length / 9) - 1)}
                 />
                 <Tooltip
-                  cursor={{ fill: "rgba(99,102,241,0.08)" }}
-                  contentStyle={{
-                    background: "#1A1F2B",
-                    border: "1px solid #232938",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                  labelStyle={{ color: "#9BA3B4" }}
+                  cursor={{ fill: "rgb(var(--accent) / 0.08)" }}
+                  contentStyle={TOOLTIP_STYLE}
+                  labelStyle={{ color: "rgb(var(--text-secondary))" }}
+                  itemStyle={{ color: "rgb(var(--text-primary))" }}
                   formatter={(v: number) => [formatCount(v), "消息"]}
                 />
                 {/* 关闭入场动画：首屏直接出图，也避免无头截图/低性能机器上出现空白帧 */}
@@ -164,12 +201,9 @@ export function OverviewRoute() {
                   ))}
                 </Pie>
                 <Tooltip
-                  contentStyle={{
-                    background: "#1A1F2B",
-                    border: "1px solid #232938",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={TOOLTIP_STYLE}
+                  labelStyle={{ color: "rgb(var(--text-secondary))" }}
+                  itemStyle={{ color: "rgb(var(--text-primary))" }}
                   formatter={(v: number) => [formatCount(v), "条"]}
                 />
               </PieChart>

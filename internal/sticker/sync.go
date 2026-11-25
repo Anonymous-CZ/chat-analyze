@@ -15,64 +15,90 @@ type SyncResult struct {
 	Added   int `json:"added"`   // 新入库的图片数
 	Updated int `json:"updated"` // 已存在、只累加引用次数
 	Skipped int `json:"skipped"` // 文件缺失或无法读取
+	Animated int `json:"animated"` // 其中动图数量，便于判断识别是否合理
 }
 
-// Sync 从索引里找出所有表情消息，把图片复制进表情库。
+// Sync 从索引里找出表情图片并复制进表情库。
 //
-// 只处理 kind=sticker 的消息：这个类型由各来源适配器在解析阶段判定，
-// 索引层不参与语义判断。
+// 识别规则（顺序判断）：
+//  1. 消息类型是 sticker —— 来源适配器明确判定过的，最可信；
+//  2. 消息类型是 image 但附件是动图（.gif）—— 聊天里的表情包绝大多数是动图，
+//     而手机/桌面端发的普通照片不会是 gif。这条兜底规则让「已导出的旧归档」
+//     也能被收进来，不需要重新导出。
 func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 	var res SyncResult
+	seen := map[string]bool{}
 
-	msgs, err := idx.KindMessages(string(model.KindSticker), 0)
-	if err != nil {
-		return res, err
+	kinds := []struct {
+		kind  string
+		gifOK bool
+	}{
+		{string(model.KindSticker), true},
+		{string(model.KindImage), true},
 	}
 
-	seen := map[string]bool{}
-	for _, m := range msgs {
-		for _, a := range m.Attachments {
-			if a.Type != "sticker" && a.Type != "image" {
-				continue
-			}
-			res.Scanned++
-			rel := strings.TrimSpace(a.Path)
-			if rel == "" {
-				res.Skipped++
-				continue
-			}
+	for _, k := range kinds {
+		msgs, err := idx.KindMessages(k.kind, 0)
+		if err != nil {
+			return res, err
+		}
+		for _, m := range msgs {
+			for _, a := range m.Attachments {
+				if a.Type != "sticker" && a.Type != "image" {
+					continue
+				}
+				// image 类型只有动图才算表情；sticker 类型一律收。
+				if k.kind == string(model.KindImage) && !isAnimated(a.Path) {
+					continue
+				}
+				res.Scanned++
 
-			full := filepath.Join(root, m.Source, m.Account, filepath.FromSlash(rel))
-			key, ext, err := fileKey(full)
-			if err != nil {
-				res.Skipped++
-				continue
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
+				rel := strings.TrimSpace(a.Path)
+				if rel == "" {
+					res.Skipped++
+					continue
+				}
 
-			if _, ok := s.Get(key); ok {
-				// 已入库：只累加引用次数，让「用得多的表情」排在前面。
-				_ = s.Save(key, ext, nil, m.Source)
-				res.Updated++
-				continue
-			}
+				full := filepath.Join(root, m.Source, m.Account, filepath.FromSlash(rel))
+				key, ext, err := fileKey(full)
+				if err != nil {
+					res.Skipped++
+					continue
+				}
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
 
-			data, err := os.ReadFile(full)
-			if err != nil || len(data) == 0 {
-				res.Skipped++
-				continue
+				if _, ok := s.Get(key); ok {
+					// 已入库：只累加引用次数，让「用得多的表情」排在前面。
+					_ = s.Save(key, ext, nil, m.Source)
+					res.Updated++
+					continue
+				}
+
+				data, err := os.ReadFile(full)
+				if err != nil || len(data) == 0 {
+					res.Skipped++
+					continue
+				}
+				if err := s.Save(key, ext, data, m.Source); err != nil {
+					res.Skipped++
+					continue
+				}
+				res.Added++
+				if strings.HasSuffix(strings.ToLower(ext), ".gif") {
+					res.Animated++
+				}
 			}
-			if err := s.Save(key, ext, data, m.Source); err != nil {
-				res.Skipped++
-				continue
-			}
-			res.Added++
 		}
 	}
 	return res, nil
+}
+
+func isAnimated(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".gif" || ext == ".webp"
 }
 
 // fileKey 读文件算 md5，并推断扩展名。

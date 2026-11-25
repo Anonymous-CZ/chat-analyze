@@ -87,8 +87,15 @@ func (s *Service) StartStickerSync() error {
 			j.Done = res.Scanned
 			j.Total = res.Scanned
 			j.OK = res.Added
-			j.Message = fmt.Sprintf("扫描 %d 条引用，新增 %d 张，已有 %d 张，跳过 %d",
-				res.Scanned, res.Added, res.Updated, res.Skipped)
+			switch {
+			case res.Scanned == 0:
+				j.Message = "当前归档里没有识别到表情（表情包通常是动图 .gif；纯照片不会被收集）"
+			case res.Added == 0 && res.Updated > 0:
+				j.Message = fmt.Sprintf("没有新表情：已有 %d 张都在库中", res.Updated)
+			default:
+				j.Message = fmt.Sprintf("扫描 %d 条引用，新增 %d 张（动图 %d），已有 %d 张，跳过 %d",
+					res.Scanned, res.Added, res.Animated, res.Updated, res.Skipped)
+			}
 		})
 		s.endStickerJob(err)
 	}()

@@ -48,6 +48,40 @@ func (x *Index) Sessions(f Filter, limit int) ([]model.Session, error) {
 	          from session s` + where + ` order by s.last_at desc limit ?;`
 	args = append(args, limit)
 
+	out, err := x.scanSessions(query, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	if f.Source == "" || f.Source == "mix" {
+		return MergeSessions(out), nil
+	}
+	return out, nil
+}
+
+// TopSessions 按消息条数取会话，用于概览的「活跃会话」。
+//
+// 不能用 Sessions()（按最后消息时间排序）：一个昨天刚建的空会话会排在
+// 一个聊了六千条的老会话前面，那显然不是「活跃」。
+func (x *Index) TopSessions(f Filter, limit int) ([]model.Session, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	where, args := f.where("s")
+	if where == "" {
+		where = ` where s.messages > 0`
+	} else {
+		where += ` and s.messages > 0`
+	}
+	query := `select s.source, s.account, s.session_id, ifnull(s.name,''), ifnull(s.remark,''),
+	                 ifnull(s.type,''), ifnull(s.avatar,''), s.member_count, s.last_at,
+	                 ifnull(s.last_text,''), ifnull(s.last_kind,''), s.messages
+	          from session s` + where + ` order by s.messages desc limit ?;`
+	args = append(args, limit)
+	return x.scanSessions(query, args...)
+}
+
+func (x *Index) scanSessions(query string, args ...any) ([]model.Session, error) {
 	rows, err := x.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -68,14 +102,7 @@ func (x *Index) Sessions(f Filter, limit int) ([]model.Session, error) {
 		s.LastAt = fromMillis(lastAt)
 		out = append(out, s)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	if f.Source == "" || f.Source == "mix" {
-		return MergeSessions(out), nil
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // Messages 返回一个会话的消息，按时间升序。
@@ -308,7 +335,10 @@ func (x *Index) Overview(f Filter) (Overview, error) {
 	}
 	ov.FirstAt, ov.LastAt = fromMillis(first), fromMillis(last)
 
-	if err := x.db.QueryRow(`select count(*) from session s`+where, args...).Scan(&ov.Sessions); err != nil {
+	// 会话表别名是 s，不能复用上面针对 msg（别名 m）的条件，
+	// 否则带筛选时会出现 "no such column: m.source"。
+	sessWhere, sessArgs := f.where("s")
+	if err := x.db.QueryRow(`select count(*) from session s`+sessWhere, sessArgs...).Scan(&ov.Sessions); err != nil {
 		return ov, err
 	}
 
@@ -331,19 +361,40 @@ func (x *Index) Overview(f Filter) (Overview, error) {
 		monthWhere += " and m.sent_at > 0"
 	}
 	monthRows, err := x.db.Query(`select strftime('%Y-%m', m.sent_at/1000, 'unixepoch', 'localtime') as mon, count(*)
-		from msg m`+monthWhere+` group by mon order by mon desc limit 12;`, args...)
+		from msg m`+monthWhere+` group by mon;`, args...)
+	counts := map[string]int{}
+	var minMonth, maxMonth string
 	if err == nil {
 		for monthRows.Next() {
-			var b MonthBucket
-			if err := monthRows.Scan(&b.Month, &b.Count); err == nil {
-				ov.Monthly = append(ov.Monthly, b)
+			var mon string
+			var n int
+			if err := monthRows.Scan(&mon, &n); err == nil {
+				counts[mon] = n
+				if minMonth == "" || mon < minMonth {
+					minMonth = mon
+				}
+				if mon > maxMonth {
+					maxMonth = mon
+				}
 			}
 		}
 		monthRows.Close()
 	}
-	// 倒序取 12 个月后翻转回时间正序，前端直接绘制。
-	for i, j := 0, len(ov.Monthly)-1; i < j; i, j = i+1, j-1 {
-		ov.Monthly[i], ov.Monthly[j] = ov.Monthly[j], ov.Monthly[i]
+	// 从最早有数据的月铺到最晚，中间缺的月份补 0。
+	//
+	// 早期版本取「最近 12 个月」，结果归档跨 7 年的用户看到一张几乎全空的图：
+	// 数据都在更早年份，而最近 12 个月只有零星几条。跨度本身就是信息，
+	// 所以完整铺开（上限 180 个月，防异常时间戳把图撑爆）。
+	const maxMonths = 180
+	if minMonth != "" {
+		start, e1 := time.ParseInLocation("2006-01", minMonth, time.Local)
+		end, e2 := time.ParseInLocation("2006-01", maxMonth, time.Local)
+		if e1 == nil && e2 == nil {
+			for m, i := start, 0; !m.After(end) && i < maxMonths; m, i = m.AddDate(0, 1, 0), i+1 {
+				key := m.Format("2006-01")
+				ov.Monthly = append(ov.Monthly, MonthBucket{Month: key, Count: counts[key]})
+			}
+		}
 	}
 
 	kindRows, err := x.db.Query(`select m.kind, count(*) from msg m`+where+` group by m.kind order by count(*) desc;`, args...)
@@ -358,7 +409,7 @@ func (x *Index) Overview(f Filter) (Overview, error) {
 		kindRows.Close()
 	}
 
-	top, err := x.Sessions(f, 10)
+	top, err := x.TopSessions(f, 10)
 	if err == nil {
 		ov.TopSessions = top
 	}

@@ -43,6 +43,14 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 1 && parts[0] == "job" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, s.svc.StickerJob())
 
+	case len(parts) == 1 && parts[0] == "clear" && r.Method == http.MethodPost:
+		// 换数据源或想重来一次时使用：清空库与图片缓存，不影响聊天归档。
+		if err := s.svc.Stickers().Clear(); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+
 	case len(parts) == 1 && parts[0] == "bulk" && r.Method == http.MethodPost:
 		var in struct {
 			Keys   []string `json:"keys"`

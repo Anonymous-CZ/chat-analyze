@@ -111,6 +111,9 @@ export const api = {
       return r.json() as Promise<StickerJob>;
     }),
 
+  stickerClear: () =>
+    fetch("/api/stickers/clear", { method: "POST" }).then((r) => r.json()),
+
   stickerBulk: (keys: string[], action: "accept" | "ignore" | "reset") =>
     fetch("/api/stickers/bulk", {
       method: "POST",
