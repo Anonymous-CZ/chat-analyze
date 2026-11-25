@@ -236,7 +236,7 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) mod
 
 	contentType := asInt(row["contentType"])
 	content := parseContentJSON(asString(row["content"]))
-	m.Kind = kindOfContent(int(contentType))
+	m.Kind = messageKind(int(contentType), content)
 	m.Text = textOf(int(contentType), content)
 	if contentType != 0 {
 		m.Extra["dingtalk:contentType"] = fmt.Sprint(contentType)

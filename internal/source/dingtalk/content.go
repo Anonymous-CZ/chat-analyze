@@ -1,6 +1,7 @@
 package dingtalk
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/chenz/chat-analyze/internal/model"
@@ -19,7 +20,7 @@ const (
 	ctRichTip   = 1202
 	ctCard      = 2900
 	ctCardAlt   = 2950
-	ctQuote     = 3100
+	ctRichImage = 3100 // 富文本图片气泡，旧代码误判为引用消息
 	ctApproval  = 1400
 	ctVideoCall = 2100
 )
@@ -41,8 +42,8 @@ func kindOfContent(ct int) model.Kind {
 		return model.KindText
 	case ctCard, ctCardAlt:
 		return model.KindCard
-	case ctQuote:
-		return model.KindQuote
+	case ctRichImage:
+		return model.KindText
 	case ctApproval:
 		return model.KindCard
 	case ctVideoCall:
@@ -63,8 +64,11 @@ func textOf(ct int, m map[string]any) string {
 			return s
 		}
 		return ""
-	case ctQuote:
-		// 引用消息：正文是被引用内容，答复文本在 text 字段。
+	case ctRichImage:
+		// 3100 是富文本图片消息：文字藏在附件 extension.desc，不是引用正文。
+		if s, ok := richImageDesc(m); ok && s != "" {
+			return s
+		}
 		if s := firstString(m, "text"); s != "" {
 			return s
 		}
@@ -127,4 +131,39 @@ func extractRich(m map[string]any) string {
 		out = append(out, p)
 	}
 	return strings.Join(out, "\n")
+}
+
+func richImageDesc(m map[string]any) (string, bool) {
+	attachments, ok := m["attachments"].([]any)
+	if !ok || len(attachments) == 0 {
+		return "", false
+	}
+	first, ok := attachments[0].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	ext, _ := first["extension"].(string)
+	if ext == "" {
+		return "", false
+	}
+	var payload struct {
+		Desc string `json:"desc"`
+	}
+	if err := json.Unmarshal([]byte(ext), &payload); err != nil {
+		return "", false
+	}
+	if !strings.Contains(payload.Desc, "[图片]") {
+		return "", false
+	}
+	return strings.TrimSpace(strings.ReplaceAll(payload.Desc, "[图片]", "")), true
+}
+
+func messageKind(ct int, m map[string]any) model.Kind {
+	if ct == ctRichImage {
+		if _, ok := richImageDesc(m); ok {
+			return model.KindImage
+		}
+		return model.KindText
+	}
+	return kindOfContent(ct)
 }
