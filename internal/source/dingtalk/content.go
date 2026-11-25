@@ -12,16 +12,22 @@ import (
 const (
 	ctText      = 1
 	ctImage     = 2
+	ctSystem    = 102 // 系统消息
+	ctSystemAlt = 104 // 系统通知
 	ctVoice     = 300
 	ctVideo     = 301
 	ctFile      = 501
+	ctCall      = 1101 // 通话记录
 	ctRichText  = 1200
 	ctRichBtn   = 1201
 	ctRichTip   = 1202
+	ctApproval  = 1400
+	ctSchedule  = 1600 // 日程
 	ctCard      = 2900
 	ctCardAlt   = 2950
-	ctRichImage = 3100 // 富文本图片气泡，旧代码误判为引用消息
-	ctApproval  = 1400
+	// ctQuote 是引用消息：既有被引用的内容，也可能是「图片 + 文字」组合。
+	// 早期版本按「富文本图片」处理，结果引用整段丢失、图片下的文字也不显示。
+	ctQuote  = 3100
 	ctVideoCall = 2100
 )
 
@@ -42,12 +48,16 @@ func kindOfContent(ct int) model.Kind {
 		return model.KindText
 	case ctCard, ctCardAlt:
 		return model.KindCard
-	case ctRichImage:
-		return model.KindText
+	case ctQuote:
+		return model.KindQuote
 	case ctApproval:
 		return model.KindCard
-	case ctVideoCall:
+	case ctSchedule:
+		return model.KindCard
+	case ctVideoCall, ctCall:
 		return model.KindCall
+	case ctSystem, ctSystemAlt:
+		return model.KindSystem
 	}
 	return model.KindOther
 }
@@ -64,15 +74,16 @@ func textOf(ct int, m map[string]any) string {
 			return s
 		}
 		return ""
-	case ctRichImage:
-		// 3100 是富文本图片消息：文字藏在附件 extension.desc，不是引用正文。
+	case ctQuote:
+		// 引用消息的可读内容在 attachments[0].extension.desc 里（形如「[图片]你写的这句话」），
+		// 不是在顶层 text 字段。早期当成图片处理，于是整段文字被丢掉。
 		if s, ok := richImageDesc(m); ok && s != "" {
 			return s
 		}
-		if s := firstString(m, "text"); s != "" {
+		if s := firstString(m, "text", "content", "replyText"); s != "" {
 			return s
 		}
-		return firstString(m, "quoteText", "content")
+		return ""
 	case ctRichText, ctRichBtn, ctRichTip:
 		if s := extractRich(m); s != "" {
 			return s
@@ -159,11 +170,68 @@ func richImageDesc(m map[string]any) (string, bool) {
 }
 
 func messageKind(ct int, m map[string]any) model.Kind {
-	if ct == ctRichImage {
-		if _, ok := richImageDesc(m); ok {
-			return model.KindImage
-		}
-		return model.KindText
-	}
 	return kindOfContent(ct)
+}
+
+// quoteOf 从引用消息里取出「被引用的是谁、说了什么」。
+//
+// 钉钉不同版本的结构不一致：有的把引用放在嵌套的 quote 对象里，
+// 有的平铺成 quoteText / senderName。这里按可能性依次尝试，取第一个有内容的。
+func quoteOf(m map[string]any) (sender, text string) {
+	for _, key := range []string{"quote", "quoted", "quoteMsg", "reference"} {
+		q, ok := m[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		s := firstString(q, "senderName", "name", "nick", "displayName", "senderId")
+		t := firstString(q, "text", "content", "desc", "title")
+		if t != "" || s != "" {
+			return s, t
+		}
+	}
+	if s, t := firstString(m, "senderName", "quoteSender", "quotedSender"),
+		firstString(m, "quoteText", "quotedText", "quoteContent"); t != "" || s != "" {
+		return s, t
+	}
+	// 钉钉 3100 的实际结构：attachments[0].extension.payload(V2) 里是富文本引用。
+	return quoteFromExtension(m)
+}
+
+// quoteFromExtension 从 extension.payloadV2 / payload 里抽引用内容。
+func quoteFromExtension(m map[string]any) (string, string) {
+	attachments, ok := m["attachments"].([]any)
+	if !ok || len(attachments) == 0 {
+		return "", ""
+	}
+	first, ok := attachments[0].(map[string]any)
+	if !ok {
+		return "", ""
+	}
+	ext, _ := first["extension"].(string)
+	if ext == "" {
+		return "", ""
+	}
+
+	var payload struct {
+		Payload   string `json:"payload"`
+		PayloadV2 string `json:"payloadV2"`
+		Desc      string `json:"desc"`
+	}
+	if err := json.Unmarshal([]byte(ext), &payload); err != nil {
+		return "", ""
+	}
+
+	for _, raw := range []string{payload.PayloadV2, payload.Payload} {
+		if raw == "" {
+			continue
+		}
+		var body map[string]any
+		if json.Unmarshal([]byte(raw), &body) != nil {
+			continue
+		}
+		if t := extractRich(body); t != "" {
+			return "", t
+		}
+	}
+	return "", ""
 }

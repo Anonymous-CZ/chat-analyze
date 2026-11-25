@@ -219,7 +219,18 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) mod
 	}
 	senderID := asString(row["senderId"])
 	creatorType := asInt(row["creatorType"])
-	isSelf := creatorType == 1
+
+	// 自己发的话判定：senderId 就是登录 uid，直接比最可靠。
+	//
+	// 早期版本用 creatorType == 1，实测这个字段表示「创建者类型」而不是「是否本人」，
+	// 结果整库消息全被判成自己发的（群里机器人、别人的消息都跑到右边）。
+	// 只有在没探到 uid 时才退回旧判定。
+	isSelf := false
+	if r.selfUID != "" && senderID != "" {
+		isSelf = senderID == r.selfUID
+	} else {
+		isSelf = creatorType == 1
+	}
 
 	m := model.Message{
 		ID:         "dt-" + mid,
@@ -243,7 +254,8 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) mod
 	}
 
 	// 图片本地文件：im_image_info 里同时有 url 与 local_path，本地存在优先。
-	if m.Kind == model.KindImage {
+	// 引用消息也可能是「图片 + 文字」，所以这里一并处理。
+	if m.Kind == model.KindImage || m.Kind == model.KindQuote {
 		for _, p := range imagePaths[mid] {
 			m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: p})
 		}
@@ -253,10 +265,11 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) mod
 			m.Text = name
 		}
 	}
-	if m.Kind == model.KindQuote {
-		m.Quote = &model.Quote{
-			Sender: firstString(content, "senderName", "displayName"),
-			Text:   firstString(content, "quoteText", "text", "content"),
+	// 引用消息：正文（自己写的那句话）通常已经在 desc 里，
+	// 只有在正文为空时才去 payload 里捞被引用的内容，避免两段文字重复。
+	if m.Kind == model.KindQuote && m.Text == "" {
+		if sender, text := quoteOf(content); sender != "" || text != "" {
+			m.Quote = &model.Quote{Sender: sender, Text: text}
 		}
 	}
 	if isSelf {

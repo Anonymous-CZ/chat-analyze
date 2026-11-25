@@ -114,6 +114,22 @@ export const api = {
   stickerClear: () =>
     fetch("/api/stickers/clear", { method: "POST" }).then((r) => r.json()),
 
+  // 单张下载直接交给浏览器，用 <a download> 触发更省事，这里只提供地址。
+  stickerDownloadURL: (key: string) => `/api/stickers/${key}/download`,
+
+  // 批量导出：zip 流式返回，前端转成 blob 触发下载。
+  stickerExportZip: async (keys: string[]) => {
+    const resp = await fetch("/api/stickers/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keys }),
+    });
+    if (!resp.ok) {
+      throw new Error(errMessage(resp.status, await resp.text()));
+    }
+    return resp.blob();
+  },
+
   stickerBulk: (keys: string[], action: "accept" | "ignore" | "reset") =>
     fetch("/api/stickers/bulk", {
       method: "POST",

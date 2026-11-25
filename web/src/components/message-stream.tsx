@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileText, MapPin, Phone, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { api, mediaURL } from "../lib/api";
-import { dayKey, formatDay, formatSize, formatTime } from "../lib/format";
+import { dayKey, formatClock, formatDay, formatSize } from "../lib/format";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { Attachment, Message } from "../lib/types";
@@ -116,7 +116,8 @@ function Bubble({ msg, prev }: { msg: Message; prev?: Message }) {
       {showMeta ? (
         <div className="mb-1 flex items-center gap-2 px-1 text-micro text-tertiary">
           <span>{self ? "我" : msg.senderName || msg.senderId}</span>
-          <span className="tnum">{formatTime(msg.sentAt)}</span>
+          {/* 只显示时分：日期已由上方分组贴片给出，重复日期反而看不清间隔 */}
+          <span className="tnum">{formatClock(msg.sentAt)}</span>
         </div>
       ) : null}
 
@@ -148,21 +149,36 @@ function MessageBody({ msg }: { msg: Message }) {
   switch (msg.kind) {
     case "image": {
       const img = media.find((a) => a.type.startsWith("image"));
-      if (!img) return <Placeholder text="[图片未导出]" />;
+      // 图片消息经常带一句说明文字（钉钉的「图片 + 文字」、微信的图文混排），
+      // 只渲染图片会把用户自己写的那句话吃掉。
+      const caption = msg.text ? (
+        <p className="prose-msg mt-1.5 whitespace-pre-wrap">{msg.text}</p>
+      ) : null;
+      if (!img) {
+        return (
+          <>
+            <Placeholder text="[图片未导出]" />
+            {caption}
+          </>
+        );
+      }
       return (
-        <a
-          href={mediaURL(src, acc, img.path)}
-          target="_blank"
-          rel="noreferrer"
-          className="block overflow-hidden rounded-md"
-        >
-          <img
-            src={mediaURL(src, acc, img.path)}
-            alt="图片消息"
-            loading="lazy"
-            className="max-h-[420px] max-w-full object-contain shadow-media"
-          />
-        </a>
+        <>
+          <a
+            href={mediaURL(src, acc, img.path)}
+            target="_blank"
+            rel="noreferrer"
+            className="block overflow-hidden rounded-md"
+          >
+            <img
+              src={mediaURL(src, acc, img.path)}
+              alt="图片消息"
+              loading="lazy"
+              className="max-h-[420px] max-w-full object-contain shadow-media"
+            />
+          </a>
+          {caption}
+        </>
       );
     }
     case "video": {
@@ -181,6 +197,34 @@ function MessageBody({ msg }: { msg: Message }) {
       const voice = media.find((a) => a.type === "voice");
       if (!voice) return <Placeholder text="[语音未导出]" />;
       return <audio controls src={mediaURL(src, acc, voice.path)} className="w-64" />;
+    }
+    case "quote": {
+      // 钉钉的引用消息常是「图片 + 一句话」：两样都要给，缺一样用户就得回客户端核对。
+      const img = media.find((a) => a.type.startsWith("image"));
+      return (
+        <>
+          {img ? (
+            <a
+              href={mediaURL(src, acc, img.path)}
+              target="_blank"
+              rel="noreferrer"
+              className="mb-1.5 block overflow-hidden rounded-md"
+            >
+              <img
+                src={mediaURL(src, acc, img.path)}
+                alt="引用图片"
+                loading="lazy"
+                className="max-h-[360px] max-w-full object-contain"
+              />
+            </a>
+          ) : null}
+          {msg.text ? (
+            <p className="prose-msg whitespace-pre-wrap">{msg.text}</p>
+          ) : (
+            <Placeholder text="[引用消息]" />
+          )}
+        </>
+      );
     }
     case "sticker": {
       const sticker = media.find((a) => a.type === "sticker");

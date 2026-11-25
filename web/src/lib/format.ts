@@ -25,6 +25,15 @@ export function formatTime(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// formatClock 只给时分。
+// 消息流里日期已经由分组贴片给出，气泡上再写一遍「11月23日」既重复又不够精确。
+export function formatClock(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function formatDateTime(iso: string): string {
   if (!iso) return "";
   const d = new Date(iso);

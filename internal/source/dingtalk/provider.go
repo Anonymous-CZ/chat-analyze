@@ -97,6 +97,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		DisplayName: acc.DisplayName,
 		AppVersion:  acc.Version,
 		ToolVersion: toolVersion,
+		SelfUID:     info.UID,
 		ExportedAt:  time.Now(),
 		Full:        true,
 		Extra:       map[string]string{"dingtalk:format": fmt.Sprintf("v%d", info.Version)},

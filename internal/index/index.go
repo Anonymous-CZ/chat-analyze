@@ -290,8 +290,30 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	}
 	defer ftsStmt.Close()
 
+	// 归档带 selfUid 时以它为准复核 isSelf：
+	// 旧版本把钉钉的 creatorType 当成「是否本人」，整库方向都是反的，
+	// 有了本人 ID 就能在读索引时纠正，不必让用户重新导出。
+	selfUID := manifest.SelfUID
+	if selfUID == "" && manifest.Source == "dingtalk" {
+		// 旧归档没有 selfUid：钉钉账号目录名形如 <uid>_v2，可以兜底推断。
+		// 推断错也只会让方向跟以前一样（本来就全反），不会更差。
+		selfUID = leadingDigits(manifest.Account, 9, 10)
+	}
+
 	counts := map[string]int{}
+	// last 记录每个会话最新的一条消息，用于回填列表摘要。
+	// 归档里的 session.last_text 经常是空的（来源适配器不一定算），
+	// 但会话列表没有摘要等于没法扫读，所以这里统一兜底。
+	last := map[string]model.Message{}
+	// 摘要专用：最新一条「有正文」的消息。
+	// 会话最后一条常常是撤回提示、系统卡片或正文没解析出来的消息，
+	// 拿它当摘要会让整列显示「文本」「卡片」，扫读价值为零。
+	lastText := map[string]model.Message{}
+
 	err = rd.IterateMessages(func(m model.Message) error {
+		if selfUID != "" && m.SenderID != "" {
+			m.IsSelf = m.SenderID == selfUID
+		}
 		attachJSON, _ := json.Marshal(m.Attachments)
 		extraJSON, _ := json.Marshal(m.Extra)
 		var quoteSender, quoteText string
@@ -311,6 +333,14 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 			return e
 		}
 		counts[m.SessionID]++
+		if cur, ok := last[m.SessionID]; !ok || m.SentAt.After(cur.SentAt) {
+			last[m.SessionID] = m
+		}
+		if m.Text != "" {
+			if cur, ok := lastText[m.SessionID]; !ok || m.SentAt.After(cur.SentAt) {
+				lastText[m.SessionID] = m
+			}
+		}
 		messages++
 		return nil
 	})
@@ -319,10 +349,28 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	}
 
 	// 回填每个会话的消息数与最后一条消息摘要（归档里的值可能缺失）。
+	// 摘要优先用正文，非文本消息用类型占位，避免列表里出现空白行。
 	for sessionID, n := range counts {
+		summary, kind, at := "", "", int64(0)
+		if m, ok := last[sessionID]; ok {
+			kind = string(m.Kind)
+			at = millis(m.SentAt)
+		}
+		if m, ok := lastText[sessionID]; ok {
+			summary = m.Text
+			kind = string(m.Kind)
+			at = millis(m.SentAt)
+		} else if m, ok := last[sessionID]; ok && summary == "" {
+			// 整段会话都没有正文（只有图片/卡片）时，退回类型名。
+			summary = m.Kind.Label()
+		}
 		if _, err = tx.Exec(
-			`update session set messages=? where source=? and account=? and session_id=?;`,
-			n, manifest.Source, manifest.Account, sessionID); err != nil {
+			`update session set messages=?,
+			   last_text=case when ifnull(last_text,'')='' then ? else last_text end,
+			   last_kind=case when ifnull(last_kind,'')='' then ? else last_kind end,
+			   last_at=case when ifnull(last_at,0)=0 then ? else last_at end
+			 where source=? and account=? and session_id=?;`,
+			n, summary, kind, at, manifest.Source, manifest.Account, sessionID); err != nil {
 			return sessions, messages, err
 		}
 	}
@@ -331,6 +379,19 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		return sessions, messages, err
 	}
 	return sessions, messages, nil
+}
+
+// leadingDigits 取字符串开头的连续数字，长度需落在 [min,max] 内。
+// 用于从 «698258546_v2» 这类账号目录名里还原登录 uid。
+func leadingDigits(s string, min, max int) string {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	if n < min || n > max {
+		return ""
+	}
+	return s[:n]
 }
 
 func millis(t time.Time) int64 {

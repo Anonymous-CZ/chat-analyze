@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, Download, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/state";
@@ -103,6 +103,27 @@ export function StickersRoute() {
 
   const toggle = (key: string) =>
     setPicked((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+
+  // 批量导出：后端返回 zip，这里转 blob 触发浏览器下载。
+  const exportZip = async (keys: string[]) => {
+    setBusy("export");
+    setErr("");
+    try {
+      const blob = await api.stickerExportZip(keys);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `stickers-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      // 立刻 revoke 会让部分浏览器的下载中断，延后释放。
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
 
   return (
     <div className="mx-auto max-w-[1200px] px-6 py-6">
@@ -222,6 +243,10 @@ export function StickersRoute() {
         {picked.length > 0 ? (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-small text-tertiary">已选 {picked.length}</span>
+            <Button variant="secondary" size="sm" onClick={() => exportZip(picked)} disabled={busy !== ""}>
+              <Download className="h-3.5 w-3.5" />
+              导出选中
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => bulk("accept")} disabled={busy !== ""}>
               <Check className="h-3.5 w-3.5" />
               采纳 AI
@@ -234,7 +259,16 @@ export function StickersRoute() {
               重置
             </Button>
           </div>
-        ) : null}
+        ) : (
+          (stats?.total ?? 0) > 0 && (
+            <div className="ml-auto">
+              <Button variant="ghost" size="sm" onClick={() => exportZip([])} disabled={busy !== ""}>
+                <Download className="h-3.5 w-3.5" />
+                导出全部
+              </Button>
+            </div>
+          )
+        )}
       </div>
 
       {list.isLoading ? (
@@ -321,13 +355,23 @@ function StickerCard({
         </div>
         <div className="mt-1 truncate text-small text-primary">{label || "（无标签）"}</div>
       </button>
-      <button
-        type="button"
-        onClick={onEdit}
-        className="absolute right-1.5 top-1.5 rounded-sm bg-elevated px-1.5 py-0.5 text-micro text-secondary opacity-0 transition-opacity hover:text-primary group-hover:opacity-100"
-      >
-        编辑
-      </button>
+      <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={onEdit}
+          className="rounded-sm bg-elevated px-1.5 py-0.5 text-micro text-secondary hover:text-primary"
+        >
+          编辑
+        </button>
+        <a
+          href={api.stickerDownloadURL(item.key)}
+          download
+          className="rounded-sm bg-elevated px-1.5 py-0.5 text-micro text-secondary hover:text-primary"
+          title="下载这张表情"
+        >
+          下载
+        </a>
+      </div>
     </div>
   );
 }

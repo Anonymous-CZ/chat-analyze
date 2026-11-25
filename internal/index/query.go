@@ -42,6 +42,13 @@ func (x *Index) Sessions(f Filter, limit int) ([]model.Session, error) {
 		limit = 500
 	}
 	where, args := f.where("s")
+	// 空会话（0 条消息）不进列表：钉钉库里会留下一堆点了头像自动建的空白会话，
+	// 混在真实对话里会让列表显得脏。
+	if where == "" {
+		where = ` where s.messages > 0`
+	} else {
+		where += ` and s.messages > 0`
+	}
 	query := `select s.source, s.account, s.session_id, ifnull(s.name,''), ifnull(s.remark,''),
 	                 ifnull(s.type,''), ifnull(s.avatar,''), s.member_count, s.last_at,
 	                 ifnull(s.last_text,''), ifnull(s.last_kind,''), s.messages

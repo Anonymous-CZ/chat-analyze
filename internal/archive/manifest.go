@@ -46,7 +46,13 @@ type Manifest struct {
 	// Tool 是产出归档的程序名，固定为 ToolName。
 	Tool string `json:"tool"`
 	// ToolVersion 是产出归档的 chat-analyze 版本。
-	ToolVersion string    `json:"toolVersion"`
+	ToolVersion string `json:"toolVersion"`
+	// SelfUID 是「本人」在该来源里的稳定标识。
+	//
+	// 存在的意义：消息的 isSelf 是导出时算的，一旦判定规则出错，
+	// 整个归档的左右方向就全反了。把本人 ID 一并落盘，索引层就能在
+	// 读取时复核并纠正，而不必要求用户重新导出。
+	SelfUID string `json:"selfUid,omitempty"`
 	ExportedAt  time.Time `json:"exportedAt"`
 	Full        bool      `json:"full"`
 	// Counts 便于前端在不解流整个 jsonl 的情况下展示规模。
