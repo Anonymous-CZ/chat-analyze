@@ -229,6 +229,8 @@ export interface ExportStartInput {
   dest?: string;
   full: boolean;
   withMedia: boolean;
+  /** 导出完成后立刻按 CDN 地址抓表情（地址有时效，越早越好） */
+  downloadStickers: boolean;
 }
 
 export interface SyncStats {

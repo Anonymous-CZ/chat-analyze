@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,11 @@ type ExportRequest struct {
 	Full bool   `json:"full"`
 	// WithMedia 默认 true；关掉可以只导文本，速度最快。
 	WithMedia *bool `json:"withMedia"`
+	// DownloadStickers 导出完成后立刻把表情图抓下来。
+	//
+	// 表情图的 CDN 地址带签名、会过期，隔几天再扫就只剩 401。
+	// 所以「导出完马上抓」是唯一可靠的时机，默认开启。
+	DownloadStickers bool `json:"downloadStickers"`
 }
 
 // ExportEvent 是进度流中的一条事件。
@@ -205,8 +211,13 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 		// 导出完成后自动增量同步索引，用户无需再点「重新扫描」。
 		if _, err := s.Sync(context.Background()); err != nil {
 			s.emit("error", "", "索引同步失败："+err.Error(), model.Progress{Phase: "index"})
-		} else {
-			s.emit("log", "", "索引已更新", model.Progress{Phase: "index"})
+			return
+		}
+		s.emit("log", "", "索引已更新", model.Progress{Phase: "index"})
+
+		// 表情图必须在导出后立刻抓：CDN 地址带签名，隔几天就失效。
+		if req.DownloadStickers {
+			s.fetchStickersAfterExport(dest)
 		}
 	}()
 
@@ -306,4 +317,54 @@ func splitKey(key string) (string, string, bool) {
 		}
 	}
 	return "", "", false
+}
+
+// samePath 比较两个目录是否指向同一位置。
+//
+// 必须转绝对路径再比：接口可能传 ".\dist\data" 这样的相对路径，
+// 而数据根是启动时算好的绝对路径，直接字符串比较会误判成「不同目录」。
+func samePath(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	// Windows 路径大小写不敏感。
+	return strings.EqualFold(filepath.Clean(absA), filepath.Clean(absB))
+}
+
+// fetchStickersAfterExport 在导出结束后立刻把表情抓下来。
+//
+// 前提：导出目录就是当前数据根。若用户导到别处，索引里没有那批消息，
+// 扫描只会得到 0 —— 与其让人误解为「没表情」，不如明确说明。
+func (s *Service) fetchStickersAfterExport(dest string) {
+	if !samePath(dest, s.cfg.DataRoot) {
+		s.emit("log", "", "导出目录不是当前数据根，已跳过表情下载（用 -data 指向该目录后再扫描）",
+			model.Progress{Phase: "stickers"})
+		return
+	}
+
+	s.emit("phase", "", "正在下载表情包…（地址有时效，越早越好）", model.Progress{Phase: "stickers"})
+	res, err := s.stickers.Sync(s.idx, dest)
+	if err != nil {
+		s.emit("error", "", "表情下载失败："+err.Error(), model.Progress{Phase: "stickers", Err: err.Error()})
+		return
+	}
+
+	switch {
+	case res.Scanned == 0:
+		s.emit("log", "", "没有发现表情消息", model.Progress{Phase: "stickers"})
+	case res.Added == 0 && res.Fetched == 0:
+		s.emit("log", "", fmt.Sprintf("表情已是最新（%d 张在库中）", res.Updated),
+			model.Progress{Phase: "stickers"})
+	default:
+		msg := fmt.Sprintf("表情：新增 %d 张", res.Added)
+		if res.Fetched > 0 {
+			msg += fmt.Sprintf("，其中 %d 张按地址下载", res.Fetched)
+		}
+		if res.Failed > 0 {
+			msg += fmt.Sprintf("，%d 张地址已过期", res.Failed)
+		}
+		s.emit("log", "", msg, model.Progress{Phase: "stickers"})
+	}
 }

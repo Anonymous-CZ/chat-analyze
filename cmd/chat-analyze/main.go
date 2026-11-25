@@ -111,9 +111,10 @@ type commonFlags struct {
 	ffmpeg string
 	manual string
 	full   bool
-	addr   string
-	open   bool
-	filter string
+	addr     string
+	open     bool
+	filter   string
+	stickers bool
 }
 
 func bindCommon(fs *flag.FlagSet) *commonFlags {
@@ -126,6 +127,8 @@ func bindCommon(fs *flag.FlagSet) *commonFlags {
 	fs.BoolVar(&c.full, "full", false, "全量导出（忽略增量水位）")
 	fs.StringVar(&c.addr, "addr", "127.0.0.1:8099", "监听地址")
 	fs.BoolVar(&c.open, "open", false, "启动后自动打开浏览器")
+	// 表情图的 CDN 地址带签名，导出后立刻抓才抓得到，所以默认开启。
+	fs.BoolVar(&c.stickers, "stickers", true, "导出后立刻下载表情包（地址有时效）")
 	return c
 }
 
@@ -233,7 +236,44 @@ func cmdExport(args []string) error {
 				manifest.Sessions, manifest.Messages, manifest.Attachments)
 		}
 	}
+
+	if c.stickers {
+		runStickerFetch(ctx, out, c.ffmpeg)
+	}
 	return nil
+}
+
+// runStickerFetch 导出后立刻抓表情：CDN 地址带签名，晚几天就失效。
+func runStickerFetch(ctx context.Context, dataRoot, ffmpeg string) {
+	svc, err := app.New(app.Config{DataRoot: dataRoot, FFmpegPath: ffmpeg, Version: version})
+	if err != nil {
+		fmt.Println("  跳过表情下载：", err)
+		return
+	}
+	defer svc.Close()
+
+	fmt.Println("正在建索引以便识别表情…")
+	if _, err := svc.Sync(ctx); err != nil {
+		fmt.Println("  跳过表情下载：", err)
+		return
+	}
+	if err := svc.StartStickerSync(); err != nil {
+		fmt.Println("  跳过表情下载：", err)
+		return
+	}
+
+	// 等后台任务结束：串行下载，几百张通常一两分钟。
+	for {
+		job := svc.StickerJob()
+		if !job.Running {
+			fmt.Println("  表情：", job.Message)
+			if job.Error != "" {
+				fmt.Println("  失败：", job.Error)
+			}
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func cmdServe(args []string, oneShot bool) error {

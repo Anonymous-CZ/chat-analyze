@@ -21,6 +21,8 @@ export function ExportRoute() {
   const [dest, setDest] = useState("");
   const [full, setFull] = useState(false);
   const [withMedia, setWithMedia] = useState(true);
+  // 默认开启：表情图的 CDN 地址带签名，晚几天再抓就只剩 401。
+  const [withStickers, setWithStickers] = useState(true);
   const [snap, setSnap] = useState<ExportSnapshot | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [err, setErr] = useState("");
@@ -83,7 +85,13 @@ export function ExportRoute() {
     setLogs([]);
     sinceRef.current = 0;
     try {
-      const s = await api.exportStart({ accounts: picked, dest, full, withMedia });
+      const s = await api.exportStart({
+        accounts: picked,
+        dest,
+        full,
+        withMedia,
+        downloadStickers: withStickers,
+      });
       setSnap(s);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -205,6 +213,13 @@ export function ExportRoute() {
             checked={withMedia}
             disabled={running}
             onChange={setWithMedia}
+          />
+          <Toggle
+            label="同时下载表情包"
+            hint="表情图的地址有时效，导出后立刻抓才抓得到；会多花两三分钟"
+            checked={withStickers}
+            disabled={running}
+            onChange={setWithStickers}
           />
         </div>
 
