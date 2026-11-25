@@ -33,7 +33,7 @@ type userRow struct {
 }
 
 // Open 打开解密后的 dingtalk.db。
-func Open(dbPath, account string) (*Reader, error) {
+func Open(dbPath, account, selfUID string) (*Reader, error) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func Open(dbPath, account string) (*Reader, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	r := &Reader{db: db, account: account, users: map[string]userRow{}}
+	r := &Reader{db: db, account: account, selfUID: selfUID, users: map[string]userRow{}}
 	r.loadUsers()
 	return r, nil
 }
@@ -114,6 +114,13 @@ func (r *Reader) Conversations() ([]model.Session, error) {
 		if members > 2 {
 			st = model.SessionGroup
 		}
+		if st == model.SessionPrivate {
+			if peer := r.peerUID(cid); peer != "" {
+				if name := r.userName(peer); name != "" && name != peer {
+					title = name
+				}
+			}
+		}
 		ts := lastModify
 		if ts == 0 {
 			ts = createAt
@@ -129,6 +136,19 @@ func (r *Reader) Conversations() ([]model.Session, error) {
 		})
 	}
 	return out, rows.Err()
+}
+
+func (r *Reader) peerUID(cid string) string {
+	parts := strings.Split(cid, ":")
+	if len(parts) != 2 {
+		return ""
+	}
+	for _, uid := range parts {
+		if uid != "" && uid != r.selfUID {
+			return uid
+		}
+	}
+	return ""
 }
 
 func (r *Reader) buildTableMap() {

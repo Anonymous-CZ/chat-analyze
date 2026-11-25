@@ -84,7 +84,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		return nil, err
 	}
 
-	rd, err := Open(decrypted, acc.ID)
+	rd, err := Open(decrypted, acc.ID, info.UID)
 	if err != nil {
 		return nil, err
 	}
