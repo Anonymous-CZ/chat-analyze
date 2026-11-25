@@ -11,6 +11,9 @@ import type {
   ModelView,
   Overview,
   Session,
+  StickerItem,
+  StickerJob,
+  StickerStats,
   SyncStats,
 } from "./types";
 
@@ -84,6 +87,43 @@ export const api = {
     ),
 
   models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
+
+  stickers: (status?: string) =>
+    getJSON<{ items: StickerItem[]; stats: StickerStats; job: StickerJob }>(
+      `/api/stickers${status && status !== "all" ? `?status=${status}` : ""}`,
+    ),
+
+  stickerImage: (key: string, ext: string) => `/api/stickers/${key}/image?v=${ext}`,
+
+  stickerSync: () =>
+    fetch("/api/stickers/sync", { method: "POST" }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<StickerJob>;
+    }),
+
+  stickerClassify: (modelId: string) =>
+    fetch("/api/stickers/classify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId }),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<StickerJob>;
+    }),
+
+  stickerBulk: (keys: string[], action: "accept" | "ignore" | "reset") =>
+    fetch("/api/stickers/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keys, action }),
+    }).then((r) => r.json() as Promise<{ ok: boolean; count: number }>),
+
+  stickerUpdate: (key: string, body: { label: string; tags: string[]; status?: string }) =>
+    fetch(`/api/stickers/${key}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => r.json()),
 
   exportEnv: () => getJSON<ExportEnv>("/api/export/env"),
 

@@ -94,6 +94,16 @@ func buildWechat(root string) error {
 				}
 				msg.Attachments = []model.Attachment{{Type: "image", Path: rel, Mime: "image/png"}}
 			}
+			if j == 4 {
+				// 表情消息：用来验证表情库的扫描与打标链路。
+				msg.Kind = model.KindSticker
+				msg.Text = ""
+				rel := fmt.Sprintf("attachments/stickers/demo-%d.png", i)
+				if err := w.WriteAttachmentBytes(rel, samplePNG(i+2, j)); err != nil {
+					return err
+				}
+				msg.Attachments = []model.Attachment{{Type: "sticker", Path: rel, Mime: "image/png"}}
+			}
 			if err := w.WriteMessage(msg); err != nil {
 				return err
 			}
@@ -117,7 +127,10 @@ func buildDingtalk(root string) error {
 	if err := w.WriteSession(model.Session{
 		ID: sid, Source: "dingtalk", Account: "demo_uid",
 		Name: "项目排期群", Type: model.SessionGroup, MemberCount: 8,
-		LastAt: now.Add(-2 * time.Hour), Messages: 4,
+		LastAt:   now.Add(-30 * time.Minute),
+		LastText: "下周一开始灰度，风险点我列在了文档最后。",
+		LastKind: model.KindText,
+		Messages: 4,
 	}); err != nil {
 		return err
 	}

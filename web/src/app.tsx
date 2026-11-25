@@ -9,6 +9,7 @@ import { ChatRoute } from "./routes/chat";
 import { ExportRoute } from "./routes/export";
 import { OverviewRoute } from "./routes/overview";
 import { SettingsRoute } from "./routes/settings";
+import { StickersRoute } from "./routes/stickers";
 
 // App 只负责路由分发；全局状态在 AppProvider 里，浮层挂在外壳之上。
 export function App() {
@@ -29,6 +30,7 @@ export function App() {
     <Shell>
       {route.name === "overview" ? <OverviewRoute /> : null}
       {route.name === "chat" ? <ChatRoute /> : null}
+      {route.name === "stickers" ? <StickersRoute /> : null}
       {route.name === "settings" ? <SettingsRoute /> : null}
       {route.name === "export" ? <ExportRoute /> : null}
 

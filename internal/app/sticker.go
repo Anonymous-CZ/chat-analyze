@@ -1,0 +1,148 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/chenz/chat-analyze/internal/ai"
+	"github.com/chenz/chat-analyze/internal/sticker"
+)
+
+// StickerJob 是表情任务的进度快照。
+//
+// 与导出任务一样用轮询而不是 SSE：打标要调外部模型，单张可能好几秒，
+// 轮询在这个量级下更简单可靠。
+type StickerJob struct {
+	Running   bool      `json:"running"`
+	Kind      string    `json:"kind"` // sync / classify
+	Done      int       `json:"done"`
+	Total     int       `json:"total"`
+	OK        int       `json:"ok"`
+	Message   string    `json:"message"`
+	Error     string    `json:"error,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	EndedAt   time.Time `json:"endedAt,omitempty"`
+}
+
+type stickerJobState struct {
+	mu  sync.Mutex
+	job StickerJob
+}
+
+// Stickers 返回表情库。
+func (s *Service) Stickers() *sticker.Store { return s.stickers }
+
+// StickerJob 返回当前任务状态。
+func (s *Service) StickerJob() StickerJob {
+	s.stickerJob.mu.Lock()
+	defer s.stickerJob.mu.Unlock()
+	return s.stickerJob.job
+}
+
+func (s *Service) updateStickerJob(fn func(*StickerJob)) {
+	s.stickerJob.mu.Lock()
+	defer s.stickerJob.mu.Unlock()
+	fn(&s.stickerJob.job)
+}
+
+func (s *Service) beginStickerJob(kind string, total int) error {
+	s.stickerJob.mu.Lock()
+	defer s.stickerJob.mu.Unlock()
+	if s.stickerJob.job.Running {
+		return errors.New("已有表情任务在进行")
+	}
+	s.stickerJob.job = StickerJob{
+		Running: true, Kind: kind, Total: total, StartedAt: time.Now(),
+	}
+	return nil
+}
+
+func (s *Service) endStickerJob(err error) {
+	s.updateStickerJob(func(j *StickerJob) {
+		j.Running = false
+		j.EndedAt = time.Now()
+		if err != nil {
+			j.Error = err.Error()
+		}
+	})
+}
+
+// StartStickerSync 扫描归档里的表情并入库（后台执行）。
+func (s *Service) StartStickerSync() error {
+	if err := s.beginStickerJob("sync", 0); err != nil {
+		return err
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.endStickerJob(fmt.Errorf("扫描异常: %v", r))
+			}
+		}()
+		s.updateStickerJob(func(j *StickerJob) { j.Message = "正在扫描归档…" })
+		res, err := s.stickers.Sync(s.idx, s.cfg.DataRoot)
+		s.updateStickerJob(func(j *StickerJob) {
+			j.Done = res.Scanned
+			j.Total = res.Scanned
+			j.OK = res.Added
+			j.Message = fmt.Sprintf("扫描 %d 条引用，新增 %d 张，已有 %d 张，跳过 %d",
+				res.Scanned, res.Added, res.Updated, res.Skipped)
+		})
+		s.endStickerJob(err)
+	}()
+	return nil
+}
+
+// StartStickerClassify 用指定模型给待标注的表情打标（后台执行）。
+func (s *Service) StartStickerClassify(modelID string) error {
+	store := s.assistant.Store()
+	model, ok := store.Get(modelID)
+	if !ok {
+		models := store.Models()
+		if len(models) == 0 {
+			return errors.New("还没有配置模型，请先到设置里添加")
+		}
+		model, ok = store.Get(models[0].ID)
+	}
+	if !ok {
+		return errors.New("找不到可用的模型")
+	}
+	apiKey, err := store.APIKey(model)
+	if err != nil {
+		return err
+	}
+
+	items, err := s.stickers.PendingForAI(60)
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return errors.New("没有待标注的表情，先点「扫描表情」")
+	}
+	if err := s.beginStickerJob("classify", len(items)); err != nil {
+		return err
+	}
+
+	client := ai.NewClient(model, apiKey)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.endStickerJob(fmt.Errorf("打标异常: %v", r))
+			}
+		}()
+		vision := func(ctx context.Context, prompt string, images []ai.ImagePart) (string, error) {
+			return client.Vision(ctx, prompt, images)
+		}
+		ok, err := s.stickers.Classify(context.Background(), items, vision, model.Name, 4,
+			func(done, total, okCount int, msg string) {
+				s.updateStickerJob(func(j *StickerJob) {
+					j.Done, j.Total, j.OK, j.Message = done, total, okCount, msg
+				})
+			})
+		s.updateStickerJob(func(j *StickerJob) { j.OK = ok })
+		s.endStickerJob(err)
+	}()
+	return nil
+}

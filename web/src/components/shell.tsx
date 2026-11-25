@@ -1,19 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   LayoutDashboard,
-  MessageSquare,
+  MessagesSquare,
+  Monitor,
+  Moon,
   Search,
   Settings,
+  Smile,
   Sparkles,
+  Sun,
   Upload,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { api } from "../lib/api";
-import { useApp } from "../lib/state";
+import { useApp, type RouteName } from "../lib/state";
+import { useTheme, type ThemePref } from "../lib/theme";
 import { cn } from "../lib/utils";
-import { Badge, Button } from "./ui";
+import { Button } from "./ui";
 
-// TopBar 是固定顶栏：48px，包含来源切换、账号选择、检索与设置入口。
+// 顶栏：左侧是「我在哪」（主导航），右侧是「能做什么」（操作）。
+// 之前把导航做成最右边的小图标，权重与操作按钮混在一起，用户找不到入口。
+
+const NAV: Array<{ name: RouteName; label: string; icon: ReactNode }> = [
+  { name: "overview", label: "概览", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
+  { name: "chat", label: "会话", icon: <MessagesSquare className="h-3.5 w-3.5" /> },
+  { name: "stickers", label: "表情", icon: <Smile className="h-3.5 w-3.5" /> },
+  { name: "settings", label: "设置", icon: <Settings className="h-3.5 w-3.5" /> },
+];
+
 export function TopBar() {
   const { route, navigate, source, setSource, account, setAccount, setSearchOpen, setAiOpen } =
     useApp();
@@ -29,31 +43,45 @@ export function TopBar() {
       <button
         type="button"
         onClick={() => navigate("overview")}
-        className="flex items-center gap-2 rounded-md px-1 py-1 text-subhead font-semibold text-primary transition-colors hover:text-accent-hover"
+        className="flex shrink-0 items-center gap-2 rounded-md pr-2 text-subhead font-semibold text-primary transition-colors hover:text-accent-hover"
       >
         <span className="flex h-6 w-6 items-center justify-center rounded-sm bg-accent text-micro font-bold text-inverse">
           ca
         </span>
-        chat-analyze
+        <span className="hidden lg:inline">chat-analyze</span>
       </button>
 
-      <nav className="flex items-center gap-1" aria-label="视图切换">
-        <Segment active={source === ""} onClick={() => setSource("")} label="融合" />
+      <nav className="flex h-full items-center gap-0.5" aria-label="主导航">
+        {NAV.map((item) => (
+          <NavTab
+            key={item.name}
+            active={route.name === item.name}
+            onClick={() => navigate(item.name)}
+            icon={item.icon}
+            label={item.label}
+          />
+        ))}
+      </nav>
+
+      <div className="mx-1 h-5 w-px bg-line" />
+
+      <div className="flex items-center gap-1" aria-label="数据来源">
+        <SourceChip active={source === ""} onClick={() => setSource("")} label="全部" />
         {sources.map((s) => (
-          <Segment
+          <SourceChip
             key={s.id}
             active={source === s.id}
             onClick={() => setSource(s.id)}
             label={s.displayName}
           />
         ))}
-      </nav>
+      </div>
 
       <select
         value={account}
         onChange={(e) => setAccount(e.target.value)}
         aria-label="选择账号"
-        className="h-7 max-w-[220px] cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary transition-colors hover:text-primary focus:border-accent focus:outline-none"
+        className="h-7 max-w-[180px] cursor-pointer truncate rounded-md border border-line-strong bg-inset px-2 text-small text-secondary transition-colors hover:text-primary focus:border-accent focus:outline-none"
       >
         <option value="">全部账号</option>
         {accountList
@@ -61,68 +89,69 @@ export function TopBar() {
           .map((a) => (
             <option key={`${a.source}:${a.account}`} value={a.account}>
               {a.source === "wechat" ? "微信" : a.source === "dingtalk" ? "钉钉" : a.source} ·{" "}
-              {a.account}（{a.sessions}）
+              {a.account}
             </option>
           ))}
       </select>
 
-      <div className="ml-auto flex items-center gap-2">
-        {meta.data?.info.ffmpegOk === false ? (
-          <Badge tone="warning">ffmpeg 未就绪</Badge>
-        ) : null}
-
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
           className="group flex h-7 items-center gap-2 rounded-md border border-line-strong bg-inset px-2.5 text-small text-tertiary transition-colors hover:border-accent/60 hover:text-secondary"
         >
           <Search className="h-3.5 w-3.5" />
-          <span>检索聊天记录</span>
-          <kbd className="rounded-sm bg-elevated px-1 text-micro text-tertiary">⌘K</kbd>
+          <span className="hidden xl:inline">检索</span>
+          <kbd className="hidden rounded-sm bg-elevated px-1 text-micro text-tertiary xl:inline">
+            ⌘K
+          </kbd>
         </button>
 
         <Button variant="secondary" size="sm" onClick={() => navigate("export")} title="导出聊天记录">
           <Upload className="h-3.5 w-3.5" />
-          导出数据
+          导出
         </Button>
 
-        <Button variant="ghost" size="sm" onClick={() => setAiOpen(true)} title="AI 分析">
+        <Button variant="primary" size="sm" onClick={() => setAiOpen(true)} title="AI 分析">
           <Sparkles className="h-3.5 w-3.5" />
-          AI 分析
+          分析
         </Button>
 
-        <div className="flex items-center gap-1 rounded-md border border-line bg-elevated p-0.5">
-          <IconTab
-            active={route.name === "overview"}
-            onClick={() => navigate("overview")}
-            label="概览"
-          >
-            <LayoutDashboard className="h-3.5 w-3.5" />
-          </IconTab>
-          <IconTab active={route.name === "chat"} onClick={() => navigate("chat")} label="会话">
-            <MessageSquare className="h-3.5 w-3.5" />
-          </IconTab>
-          <IconTab
-            active={route.name === "export"}
-            onClick={() => navigate("export")}
-            label="导出"
-          >
-            <Upload className="h-3.5 w-3.5" />
-          </IconTab>
-          <IconTab
-            active={route.name === "settings"}
-            onClick={() => navigate("settings")}
-            label="设置"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </IconTab>
-        </div>
+        <ThemeButton />
       </div>
     </header>
   );
 }
 
-function Segment({
+function NavTab({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "relative flex h-topbar items-center gap-1.5 px-3 text-small transition-colors duration-150 ease-calm",
+        active ? "text-primary" : "text-secondary hover:text-primary",
+      )}
+    >
+      {icon}
+      {label}
+      {active ? <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-t-sm bg-accent" /> : null}
+    </button>
+  );
+}
+
+function SourceChip({
   active,
   onClick,
   label,
@@ -136,10 +165,8 @@ function Segment({
       type="button"
       onClick={onClick}
       className={cn(
-        "h-7 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
-        active
-          ? "bg-accent/12 text-accent-hover"
-          : "text-secondary hover:bg-elevated hover:text-primary",
+        "h-6 rounded-sm px-2 text-micro transition-colors duration-150 ease-calm",
+        active ? "bg-accent/15 text-accent-hover" : "text-tertiary hover:bg-elevated hover:text-primary",
       )}
     >
       {label}
@@ -147,35 +174,33 @@ function Segment({
   );
 }
 
-function IconTab({
-  active,
-  onClick,
-  label,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  children: ReactNode;
-}) {
+const THEME_ICON: Record<ThemePref, ReactNode> = {
+  system: <Monitor className="h-3.5 w-3.5" />,
+  light: <Sun className="h-3.5 w-3.5" />,
+  dark: <Moon className="h-3.5 w-3.5" />,
+};
+
+const THEME_LABEL: Record<ThemePref, string> = {
+  system: "跟随系统",
+  light: "浅色",
+  dark: "深色",
+};
+
+function ThemeButton() {
+  const { pref, cycle } = useTheme();
   return (
     <button
       type="button"
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "flex h-6 w-7 items-center justify-center rounded-sm transition-colors duration-150 ease-calm",
-        active ? "bg-accent/15 text-accent-hover" : "text-tertiary hover:text-primary",
-      )}
+      onClick={cycle}
+      title={`主题：${THEME_LABEL[pref]}（点击切换）`}
+      aria-label={`主题：${THEME_LABEL[pref]}`}
+      className="flex h-7 w-7 items-center justify-center rounded-md border border-line-strong bg-inset text-secondary transition-colors hover:border-accent/60 hover:text-primary"
     >
-      {children}
+      {THEME_ICON[pref]}
     </button>
   );
 }
 
-// Shell 提供固定顶栏 + 主内容区，主区预留 pt-topbar 避免被遮挡。
 export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-full bg-base">

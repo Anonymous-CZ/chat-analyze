@@ -12,7 +12,7 @@ import type { Session } from "./types";
 // 路由用 hash，不需要 router 库：
 // 本项目只有三个顶层视图，且要能被 file:// 与任意静态托管直接打开。
 
-export type RouteName = "overview" | "chat" | "settings" | "export";
+export type RouteName = "overview" | "chat" | "stickers" | "settings" | "export";
 
 export interface Route {
   name: RouteName;
@@ -22,6 +22,7 @@ function parseHash(): Route {
   const h = window.location.hash.replace(/^#\/?/, "");
   if (h.startsWith("settings")) return { name: "settings" };
   if (h.startsWith("chat")) return { name: "chat" };
+  if (h.startsWith("stickers")) return { name: "stickers" };
   if (h.startsWith("export")) return { name: "export" };
   return { name: "overview" };
 }

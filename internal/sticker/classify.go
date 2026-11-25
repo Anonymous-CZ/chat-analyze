@@ -1,0 +1,187 @@
+package sticker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/chenz/chat-analyze/internal/ai"
+)
+
+// VisionFunc 一次带图请求：prompt + 若干图 → 模型原始输出。
+type VisionFunc func(ctx context.Context, prompt string, images []ai.ImagePart) (string, error)
+
+// SystemPrompt 归类请求的 system 提示词。
+const SystemPrompt = `你在为聊天软件里的表情包做标注。输出必须是严格合法的 JSON，不要任何解释或 Markdown 围栏。`
+
+func classifyPrompt(n int) string {
+	return fmt.Sprintf(`下面会依次给出 %d 张聊天表情/贴图。
+
+请为每一张输出一条标注，组成 JSON 数组，顺序必须与图片顺序一致：
+[{"i":1,"label":"无语","tags":["情绪-无语","用途-嘲讽"],"confidence":0.9}]
+
+规则：
+1. label：不超过 10 个汉字，说明这张图表达的情绪、态度或梗（如“点赞”“狗头保命”“谢谢老板”）。看不清或没有明确含义时写“无法识别”。
+2. tags：2~4 个，格式固定为“类别-词”，类别只能是：情绪 / 动作 / 用途 / 对象。
+3. confidence：0~1，表示你对 label 的把握；模糊的梗图不要给高分。
+4. 只输出 JSON 数组。`, n)
+}
+
+type aiResult struct {
+	Index      int      `json:"i"`
+	Label      string   `json:"label"`
+	Tags       []string `json:"tags"`
+	Confidence float64  `json:"confidence"`
+}
+
+// Classify 对给定表情批量打标，返回成功写入的数量。
+//
+// 分批送图（默认 4 张/次）：一次一张最准但请求数多，一次太多模型容易串号。
+func (s *Store) Classify(
+	ctx context.Context,
+	items []Item,
+	vision VisionFunc,
+	modelName string,
+	batch int,
+	progress func(done, total, ok int, msg string),
+) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	if vision == nil {
+		return 0, fmt.Errorf("没有可用的视觉模型")
+	}
+	if batch <= 0 || batch > 8 {
+		batch = 4
+	}
+
+	total := len(items)
+	done, okCount := 0, 0
+
+	for start := 0; start < total; start += batch {
+		if ctx.Err() != nil {
+			return okCount, ctx.Err()
+		}
+		end := minInt(start+batch, total)
+		chunk := items[start:end]
+
+		images := make([]ai.ImagePart, 0, len(chunk))
+		valid := make([]Item, 0, len(chunk))
+		for _, it := range chunk {
+			data, mime, err := s.imageForAI(it)
+			if err != nil {
+				done++
+				if progress != nil {
+					progress(done, total, okCount, fmt.Sprintf("读取失败：%v", err))
+				}
+				continue
+			}
+			images = append(images, ai.ImagePart{Data: data, Mime: mime})
+			valid = append(valid, it)
+		}
+		if len(images) == 0 {
+			continue
+		}
+
+		raw, err := vision(ctx, classifyPrompt(len(images)), images)
+		if err != nil {
+			return okCount, err
+		}
+
+		results, perr := parseResults(raw, len(images))
+		if perr != nil {
+			done += len(images)
+			if progress != nil {
+				progress(done, total, okCount, "模型返回无法解析："+perr.Error())
+			}
+			continue
+		}
+
+		for i, r := range results {
+			if i >= len(valid) {
+				break
+			}
+			if strings.TrimSpace(r.Label) == "" {
+				continue
+			}
+			if err := s.SaveAI(valid[i].Key, r.Label, r.Tags, r.Confidence, modelName); err != nil {
+				continue
+			}
+			okCount++
+		}
+		done += len(chunk)
+		if progress != nil {
+			progress(done, total, okCount, fmt.Sprintf("已标注 %d 张", okCount))
+		}
+	}
+	return okCount, nil
+}
+
+func (s *Store) imageForAI(it Item) ([]byte, string, error) {
+	path := filepath.Join(s.imgDir, it.Key+it.Ext)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	// 单张超过 4MB 的多半是表情包长图，直接送会挤爆上下文，跳过更稳。
+	if len(data) > 4<<20 {
+		return nil, "", fmt.Errorf("图片过大")
+	}
+	return data, mimeOf(it.Ext), nil
+}
+
+func mimeOf(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".bmp":
+		return "image/bmp"
+	default:
+		return "image/png"
+	}
+}
+
+// parseResults 从模型输出里抠出 JSON 数组。
+// 模型经常裹 ```json 围栏或在数组前后加解释，所以要容错。
+func parseResults(raw string, want int) ([]aiResult, error) {
+	s := strings.TrimSpace(raw)
+	if i := strings.Index(s, "["); i >= 0 {
+		if j := strings.LastIndex(s, "]"); j > i {
+			s = s[i : j+1]
+		}
+	}
+
+	var arr []aiResult
+	if err := json.Unmarshal([]byte(s), &arr); err == nil && len(arr) > 0 {
+		return arr, nil
+	}
+
+	// 有些模型会输出 {"items":[...]} 这种包了一层的结构。
+	var wrapped struct {
+		Items []aiResult `json:"items"`
+		Data  []aiResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(s), &wrapped); err == nil {
+		if len(wrapped.Items) > 0 {
+			return wrapped.Items, nil
+		}
+		if len(wrapped.Data) > 0 {
+			return wrapped.Data, nil
+		}
+	}
+	return nil, fmt.Errorf("期望 %d 条标注，输出不是合法 JSON 数组", want)
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

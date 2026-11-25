@@ -46,6 +46,43 @@
   --danger-solid: rgb(var(--danger));
 }
 
+/*
+ * 浅色主题：只替换语义变量，组件代码零改动。
+ * 原则：白底不用纯白（#FFF 在暗色屏幕上刺眼），面板比底色更亮一级；
+ * 强调色与深色主题同一个色相，但压暗到 #4F46E5 以保证浅底上的对比度。
+ */
+[data-theme="light"] {
+  --bg-base: 247 248 250; /* #F7F8FA */
+  --bg-panel: 255 255 255; /* #FFFFFF */
+  --bg-elevated: 241 243 247; /* #F1F3F7 */
+  --bg-inset: 243 245 249; /* #F3F5F9 */
+  --border-subtle: 226 230 237; /* #E2E6ED */
+  --border-strong: 205 211 222; /* #CDD3DE */
+
+  --text-primary: 23 27 38; /* #171B26 */
+  --text-secondary: 91 99 115; /* #5B6373 */
+  --text-tertiary: 138 146 160; /* #8A92A0 */
+  --text-inverse: 255 255 255;
+
+  --accent: 99 102 241; /* #6366F1 */
+  --accent-hover: 79 70 229; /* #4F46E5：浅底上作为文字色需要更深 */
+  --accent-pressed: 67 56 202; /* #4338CA */
+
+  --success: 5 150 105; /* #059669 */
+  --warning: 217 119 6; /* #D97706 */
+  --danger: 220 38 38; /* #DC2626 */
+  --info: 37 99 235; /* #2563EB */
+
+  --bubble-self: 224 226 253; /* #E0E2FD */
+
+  color-scheme: light;
+}
+
+/* 浅色下弹层阴影要更轻，否则显得脏 */
+[data-theme="light"] .shadow-overlay {
+  box-shadow: 0 16px 40px rgba(23, 27, 38, 0.12), 0 0 0 1px rgb(var(--border-subtle));
+}
+
 html,
 body,
 #root {

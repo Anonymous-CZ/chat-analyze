@@ -52,6 +52,10 @@ func (s *Server) routes() {
 	route("/api/overview", s.handleOverview, http.MethodGet)
 	route("/api/sync", s.handleSync, http.MethodPost)
 
+	// 表情库：GET /api/stickers 用精确路径，其余子资源走前缀。
+	s.mux.HandleFunc("/api/stickers", methods(s.handleStickers, http.MethodGet))
+	s.mux.HandleFunc("/api/stickers/", s.handleStickers)
+
 	route("/api/export/env", s.handleExportEnv, http.MethodGet)
 	route("/api/export/accounts", s.handleExportAccounts, http.MethodGet)
 	route("/api/export/start", s.handleExportStart, http.MethodPost)

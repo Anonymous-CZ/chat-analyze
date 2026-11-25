@@ -3,6 +3,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./app";
 import { AppProvider } from "./lib/state";
+import { ThemeProvider } from "./lib/theme";
 import "./styles/globals.css";
 
 const root = document.getElementById("root");
@@ -25,9 +26,11 @@ const queryClient = new QueryClient({
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <AppProvider>
-        <App />
-      </AppProvider>
+      <ThemeProvider>
+        <AppProvider>
+          <App />
+        </AppProvider>
+      </ThemeProvider>
     </QueryClientProvider>
   </React.StrictMode>,
 );

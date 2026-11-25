@@ -137,6 +137,44 @@ export interface ModelView {
   hasKey: boolean;
 }
 
+export interface StickerItem {
+  key: string;
+  ext: string;
+  bytes: number;
+  status: "new" | "ai" | "reviewed" | "ignored";
+  label: string;
+  tags: string[];
+  aiLabel: string;
+  aiTags: string[];
+  aiConf: number;
+  aiModel: string;
+  aiAt: string;
+  sources: string;
+  hits: number;
+  updatedAt: string;
+}
+
+export interface StickerStats {
+  total: number;
+  new: number;
+  ai: number;
+  reviewed: number;
+  ignored: number;
+  hits: number;
+}
+
+export interface StickerJob {
+  running: boolean;
+  kind: string;
+  done: number;
+  total: number;
+  ok: number;
+  message: string;
+  error?: string;
+  startedAt: string;
+  endedAt?: string;
+}
+
 export interface ExportEnv {
   admin: boolean;
   dataRoot: string;

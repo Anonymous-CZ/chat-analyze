@@ -1,0 +1,404 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, Check, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
+import { useApp } from "../lib/state";
+import { cn } from "../lib/utils";
+import type { StickerItem, StickerJob } from "../lib/types";
+import { Badge, Button, EmptyState, Input, Panel, Spinner } from "../components/ui";
+
+const FILTERS = [
+  { key: "all", label: "全部" },
+  { key: "new", label: "未标注" },
+  { key: "ai", label: "AI 已标" },
+  { key: "reviewed", label: "已确认" },
+  { key: "ignored", label: "已忽略" },
+];
+
+const STATUS_META: Record<string, { label: string; tone: "neutral" | "accent" | "success" | "warning" }> = {
+  new: { label: "未标注", tone: "neutral" },
+  ai: { label: "AI 待核对", tone: "accent" },
+  reviewed: { label: "已确认", tone: "success" },
+  ignored: { label: "已忽略", tone: "warning" },
+};
+
+// 表情库：把聊天里出现过的表情收集起来，用视觉模型打语义标签，人工核对后沉淀。
+export function StickersRoute() {
+  const qc = useQueryClient();
+  const { navigate } = useApp();
+  const [filter, setFilter] = useState("all");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [editing, setEditing] = useState<StickerItem | null>(null);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [job, setJob] = useState<StickerJob | null>(null);
+
+  const list = useQuery({ queryKey: ["stickers", filter], queryFn: () => api.stickers(filter) });
+  const models = useQuery({ queryKey: ["models"], queryFn: api.models });
+  const [modelId, setModelId] = useState("");
+
+  const items = list.data?.items ?? [];
+  const stats = list.data?.stats;
+  const running = job?.running ?? false;
+
+  useEffect(() => {
+    if (list.data?.job) setJob(list.data.job);
+  }, [list.data]);
+
+  // 任务进行中每 800ms 刷新：扫描是本地的很快，打标要调模型可能几十秒。
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(async () => {
+      const res = await api.stickers(filter);
+      setJob(res.job);
+      if (!res.job.running) {
+        setJob(res.job);
+        qc.invalidateQueries({ queryKey: ["stickers"] });
+      }
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [running, filter, qc]);
+
+  const activeModel = useMemo(
+    () => models.data?.models.find((m) => m.id === modelId) ?? models.data?.models[0],
+    [models.data, modelId],
+  );
+
+  const runSync = async () => {
+    setErr("");
+    setBusy("sync");
+    try {
+      setJob(await api.stickerSync());
+      qc.invalidateQueries({ queryKey: ["stickers"] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
+
+  const runClassify = async () => {
+    setErr("");
+    setBusy("classify");
+    try {
+      setJob(await api.stickerClassify(activeModel?.id ?? ""));
+      qc.invalidateQueries({ queryKey: ["stickers"] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
+
+  const bulk = async (action: "accept" | "ignore" | "reset") => {
+    if (picked.length === 0) return;
+    setBusy(action);
+    try {
+      await api.stickerBulk(picked, action);
+      setPicked([]);
+      qc.invalidateQueries({ queryKey: ["stickers"] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
+
+  const toggle = (key: string) =>
+    setPicked((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+
+  return (
+    <div className="mx-auto max-w-[1200px] px-6 py-6">
+      <div className="flex items-end gap-3">
+        <div>
+          <h1 className="text-display text-primary">表情库</h1>
+          <p className="mt-1 text-small text-secondary">
+            从聊天记录里收集表情，用视觉模型打语义标签，核对后可用于检索与 AI 分析。
+          </p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <select
+            value={activeModel?.id ?? ""}
+            onChange={(e) => setModelId(e.target.value)}
+            className="h-8 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+          >
+            {(models.data?.models.length ?? 0) === 0 ? <option value="">未配置模型</option> : null}
+            {models.data?.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <Button variant="secondary" size="md" onClick={runSync} disabled={busy !== "" || running}>
+            {busy === "sync" ? <Spinner className="h-3 w-3" /> : <Tag className="h-3.5 w-3.5" />}
+            扫描表情
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={runClassify}
+            disabled={busy !== "" || running || (models.data?.models.length ?? 0) === 0}
+          >
+            {busy === "classify" ? <Spinner className="h-3 w-3" /> : <Sparkles className="h-3.5 w-3.5" />}
+            AI 打标
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-5 gap-3">
+        <Stat label="表情总数" value={stats?.total ?? 0} />
+        <Stat label="未标注" value={stats?.new ?? 0} />
+        <Stat label="AI 待核对" value={stats?.ai ?? 0} />
+        <Stat label="已确认" value={stats?.reviewed ?? 0} />
+        <Stat label="引用次数" value={stats?.hits ?? 0} />
+      </div>
+
+      {job && (job.message || job.error) ? (
+        <div
+          className={cn(
+            "mt-3 rounded-md border px-3 py-2 text-small",
+            job.error
+              ? "border-danger/30 bg-danger/10 text-danger"
+              : "border-line bg-panel text-secondary",
+          )}
+        >
+          {job.error || job.message}
+          {job.running && job.total > 0 ? (
+            <span className="ml-2 text-tertiary tnum">
+              {job.done}/{job.total}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {err ? (
+        <div className="mt-3 border-l-2 border-danger bg-danger/10 px-3 py-2 text-small text-danger">
+          {err}
+        </div>
+      ) : null}
+
+      {(models.data?.models.length ?? 0) === 0 ? (
+        <div className="mt-3 flex items-center gap-2 rounded-md border border-line bg-panel px-3 py-2 text-small text-secondary">
+          <AlertCircle className="h-4 w-4 shrink-0 text-warning" />
+          还没有配置模型，「扫描表情」可用，但「AI 打标」需要一个支持看图的视觉模型。
+          <button
+            type="button"
+            onClick={() => navigate("settings")}
+            className="ml-auto shrink-0 text-accent-hover hover:underline"
+          >
+            去设置
+          </button>
+        </div>
+      ) : null}
+
+      <div className="mt-4 flex items-center gap-1">
+        {FILTERS.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            onClick={() => setFilter(f.key)}
+            className={cn(
+              "h-7 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              filter === f.key
+                ? "bg-accent/12 text-accent-hover"
+                : "text-secondary hover:bg-elevated hover:text-primary",
+            )}
+          >
+            {f.label}
+          </button>
+        ))}
+        {picked.length > 0 ? (
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-small text-tertiary">已选 {picked.length}</span>
+            <Button variant="secondary" size="sm" onClick={() => bulk("accept")} disabled={busy !== ""}>
+              <Check className="h-3.5 w-3.5" />
+              采纳 AI
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => bulk("ignore")} disabled={busy !== ""}>
+              忽略
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => bulk("reset")} disabled={busy !== ""}>
+              <Trash2 className="h-3.5 w-3.5" />
+              重置
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {list.isLoading ? (
+        <div className="flex h-40 items-center justify-center">
+          <Spinner className="h-5 w-5" />
+        </div>
+      ) : items.length === 0 ? (
+        <Panel className="mt-4">
+          <EmptyState
+            title="还没有表情"
+            desc="先点「扫描表情」从聊天记录里收集；收集后可以用视觉模型批量打标。"
+          />
+        </Panel>
+      ) : (
+        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+          {items.map((it) => (
+            <StickerCard
+              key={it.key}
+              item={it}
+              picked={picked.includes(it.key)}
+              onToggle={() => toggle(it.key)}
+              onEdit={() => setEditing(it)}
+            />
+          ))}
+        </div>
+      )}
+
+      {editing ? (
+        <EditDialog
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            qc.invalidateQueries({ queryKey: ["stickers"] });
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <Panel className="p-4">
+      <div className="text-micro text-tertiary">{label}</div>
+      <div className="mt-1 font-mono text-title text-primary tnum">{value}</div>
+    </Panel>
+  );
+}
+
+function StickerCard({
+  item,
+  picked,
+  onToggle,
+  onEdit,
+}: {
+  item: StickerItem;
+  picked: boolean;
+  onToggle: () => void;
+  onEdit: () => void;
+}) {
+  const meta = STATUS_META[item.status] ?? STATUS_META.new;
+  const label = item.label || item.aiLabel;
+
+  return (
+    <div
+      className={cn(
+        "group relative overflow-hidden rounded-md border bg-panel transition-colors",
+        picked ? "border-accent" : "border-line hover:border-line-strong",
+      )}
+    >
+      <button type="button" onClick={onToggle} className="block w-full p-2 text-left">
+        <div className="flex h-[100px] items-center justify-center rounded-sm bg-inset">
+          <img
+            src={api.stickerImage(item.key, item.ext)}
+            alt={label || "表情"}
+            loading="lazy"
+            className="max-h-[88px] max-w-full object-contain"
+          />
+        </div>
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <Badge tone={meta.tone}>{meta.label}</Badge>
+          <span className="ml-auto text-micro text-tertiary tnum">×{item.hits}</span>
+        </div>
+        <div className="mt-1 truncate text-small text-primary">{label || "（无标签）"}</div>
+      </button>
+      <button
+        type="button"
+        onClick={onEdit}
+        className="absolute right-1.5 top-1.5 rounded-sm bg-elevated px-1.5 py-0.5 text-micro text-secondary opacity-0 transition-opacity hover:text-primary group-hover:opacity-100"
+      >
+        编辑
+      </button>
+    </div>
+  );
+}
+
+function EditDialog({
+  item,
+  onClose,
+  onSaved,
+}: {
+  item: StickerItem;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [label, setLabel] = useState(item.label || item.aiLabel);
+  const [tags, setTags] = useState((item.tags.length ? item.tags : item.aiTags).join("，"));
+  const [saving, setSaving] = useState(false);
+
+  const save = async (status?: string) => {
+    setSaving(true);
+    await api.stickerUpdate(item.key, {
+      label,
+      tags: tags.split(/[，,]/).map((t) => t.trim()).filter(Boolean),
+      status,
+    });
+    setSaving(false);
+    onSaved();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6">
+      <button type="button" aria-label="关闭" className="absolute inset-0" onClick={onClose} />
+      <div className="relative z-10 w-[420px] rounded-lg border border-line bg-elevated p-4 shadow-overlay">
+        <div className="flex items-center justify-between">
+          <h2 className="text-subhead text-primary">编辑表情标注</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-6 w-6 items-center justify-center rounded-sm text-tertiary hover:bg-panel hover:text-primary"
+            aria-label="关闭"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-3 flex h-[140px] items-center justify-center rounded-md bg-inset">
+          <img
+            src={api.stickerImage(item.key, item.ext)}
+            alt="表情"
+            className="max-h-[124px] max-w-full object-contain"
+          />
+        </div>
+
+        {item.aiLabel ? (
+          <div className="mt-2 text-micro text-tertiary">
+            AI 建议：{item.aiLabel}
+            {item.aiTags.length ? ` · ${item.aiTags.join(" / ")}` : ""}
+            {item.aiConf ? ` · 置信 ${(item.aiConf * 100).toFixed(0)}%` : ""}
+          </div>
+        ) : null}
+
+        <label className="mt-3 flex flex-col gap-1.5">
+          <span className="text-small text-secondary">标签</span>
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="例如：狗头保命" />
+        </label>
+
+        <label className="mt-3 flex flex-col gap-1.5">
+          <span className="text-small text-secondary">分类标签（逗号分隔）</span>
+          <Input
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="情绪-无奈，用途-嘲讽"
+          />
+        </label>
+
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="danger" size="sm" onClick={() => save("ignored")} disabled={saving}>
+            忽略这张
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => save("new")} disabled={saving}>
+            存为待定
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => save("reviewed")} disabled={saving}>
+            {saving ? <Spinner className="h-3 w-3" /> : "确认标注"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

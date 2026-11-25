@@ -18,6 +18,7 @@ import (
 	"github.com/chenz/chat-analyze/internal/media"
 	"github.com/chenz/chat-analyze/internal/model"
 	"github.com/chenz/chat-analyze/internal/source"
+	"github.com/chenz/chat-analyze/internal/sticker"
 )
 
 // Config 是启动参数。
@@ -48,6 +49,10 @@ type Service struct {
 
 	// job 管后台导出任务：同一时刻只允许一个，事件按 ID 追加供前端轮询。
 	job exportJob
+
+	// stickers 是表情库（独立于索引，索引可重建而标注成果要保留）。
+	stickers   *sticker.Store
+	stickerJob stickerJobState
 }
 
 // New 构造服务：打开索引并做一次增量同步。
@@ -81,11 +86,19 @@ func New(cfg Config) (*Service, error) {
 		idx.Close()
 		return nil, err
 	}
+	s.stickers, err = sticker.Open("")
+	if err != nil {
+		idx.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
 // Close 释放资源。
 func (s *Service) Close() error {
+	if s.stickers != nil {
+		_ = s.stickers.Close()
+	}
 	if s.idx != nil {
 		return s.idx.Close()
 	}
