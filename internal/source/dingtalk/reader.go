@@ -180,6 +180,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 	}
 
 	imagePaths := r.imagePathsByMessage(cid)
+	imageURLs := r.imageURLsByMessage(cid)
 	rows, err := r.db.Query(fmt.Sprintf(
 		`select * from "%s" where cid=? and ifnull(recallStatus,0)=0 order by createdAt asc;`, table), cid)
 	if err != nil {
@@ -204,7 +205,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 		for i, c := range cols {
 			row[c] = vals[i]
 		}
-		msg := r.wrapRow(row, imagePaths)
+		msg := r.wrapRow(row, imagePaths, imageURLs)
 		if err := fn(msg); err != nil {
 			return err
 		}
@@ -212,7 +213,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 	return rows.Err()
 }
 
-func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) model.Message {
+func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, imageURLs map[string]string) model.Message {
 	mid := asString(row["mid"])
 	if mid == "" {
 		mid = fmt.Sprintf("%v", row["primaryKey"])
@@ -256,8 +257,33 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) mod
 	// 图片本地文件：im_image_info 里同时有 url 与 local_path，本地存在优先。
 	// 引用消息也可能是「图片 + 文字」，所以这里一并处理。
 	if m.Kind == model.KindImage || m.Kind == model.KindQuote {
+		// 正文里的 url 是 CDN 地址：本地缓存缺失时，表情库可以据此补下载。
+		remote := firstString(content, "url")
+		fileName := firstString(content, "filename", "fileName")
 		for _, p := range imagePaths[mid] {
-			m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: p})
+			m.Attachments = append(m.Attachments, model.Attachment{
+				Type: "image", Path: p, URL: remote, FileName: fileName,
+			})
+		}
+		if len(imagePaths[mid]) == 0 && remote != "" {
+			// 只有远端地址、没有本地文件的消息也要保留，否则表情永远收不进来。
+			m.Attachments = append(m.Attachments, model.Attachment{
+				Type: "image", URL: remote, FileName: fileName,
+			})
+		}
+		// 有些图片的 url 不在 content 顶层，而在 im_image_info 里；
+		// 补一遍，保证归档里能带上地址供后续下载。
+		if remote == "" {
+			if u := imageURLs[mid]; u != "" {
+				for i := range m.Attachments {
+					if m.Attachments[i].URL == "" {
+						m.Attachments[i].URL = u
+					}
+				}
+				if len(m.Attachments) == 0 {
+					m.Attachments = append(m.Attachments, model.Attachment{Type: "image", URL: u, FileName: fileName})
+				}
+			}
 		}
 	}
 	if m.Kind == model.KindFile {
@@ -276,6 +302,27 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) mod
 		m.Extra["dingtalk:self"] = "1"
 	}
 	return m
+}
+
+// imageURLsByMessage 取图片的远端地址，供本地缺失时补下载。
+func (r *Reader) imageURLsByMessage(cid string) map[string]string {
+	rows, err := r.db.Query(
+		`select mid, ifnull(url,'') from im_image_info where cid=?;`, cid)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var mid, u string
+		if err := rows.Scan(&mid, &u); err != nil {
+			continue
+		}
+		if mid != "" && u != "" {
+			out[mid] = u
+		}
+	}
+	return out
 }
 
 func (r *Reader) imagePathsByMessage(cid string) map[string][]string {

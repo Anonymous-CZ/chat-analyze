@@ -1,6 +1,8 @@
 package dingtalk
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"context"
 	"errors"
 	"fmt"
@@ -153,8 +155,24 @@ func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, m *model.Mes
 		// 钉钉给的是本机绝对路径，直接读取；归档内路径由 media 按内容哈希生成。
 		att, err := svc.Store(w, a.Path, a.Type)
 		if err != nil && att.Path == "" {
+			// 本地没有文件但消息里带着 CDN 地址：保留一条「只有地址」的占位附件，
+			// 表情库会读不到文件、转而按 URL 下载。
+			//
+			// Path 必须给一个合法的相对路径（归档格式要求），但它不对应真实文件；
+			// remote/ 前缀与真实附件目录分开，不会互相干扰。
+			if a.URL != "" {
+				sum := md5.Sum([]byte(a.URL))
+				out = append(out, model.Attachment{
+					Type:     a.Type,
+					Path:     "remote/" + hex.EncodeToString(sum[:8]) + ".url",
+					URL:      a.URL,
+					FileName: a.FileName,
+				})
+			}
 			continue
 		}
+		att.URL = a.URL
+		att.FileName = a.FileName
 		out = append(out, att)
 	}
 	m.Attachments = out

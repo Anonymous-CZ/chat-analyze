@@ -77,7 +77,7 @@ func textOf(ct int, m map[string]any) string {
 	case ctQuote:
 		// 引用消息的可读内容在 attachments[0].extension.desc 里（形如「[图片]你写的这句话」），
 		// 不是在顶层 text 字段。早期当成图片处理，于是整段文字被丢掉。
-		if s, ok := richImageDesc(m); ok && s != "" {
+		if s := attachmentPlain(m); s != "" {
 			return s
 		}
 		if s := firstString(m, "text", "content", "replyText"); s != "" {
@@ -85,7 +85,13 @@ func textOf(ct int, m map[string]any) string {
 		}
 		return ""
 	case ctRichText, ctRichBtn, ctRichTip:
+		// 富文本有两种落法：一种把文字铺在 content 里（extractRich 能拿到），
+		// 另一种整段塞进 attachments[0].extension.markdown（引用/Markdown 卡片）。
+		// 后者如果不处理，就会出现「1200 + 正文为空」→ 界面显示「[非文本消息]」。
 		if s := extractRich(m); s != "" {
+			return s
+		}
+		if s := attachmentPlain(m); s != "" {
 			return s
 		}
 		return firstString(m, "text")
@@ -142,6 +148,44 @@ func extractRich(m map[string]any) string {
 		out = append(out, p)
 	}
 	return strings.Join(out, "\n")
+}
+
+// attachmentPlain 从 attachments[0].extension 里取「人能读的那段话」。
+//
+// 钉钉把不同消息的正文塞在同一个 extension 对象的不同键里：
+//   - 引用/图片：desc（可能带 "[图片]" 前缀）
+//   - Markdown 富文本：markdown（整段正文）+ title
+//
+// 三种都试一遍，比按 contentType 猜更耐版本变化。
+func attachmentPlain(m map[string]any) string {
+	attachments, ok := m["attachments"].([]any)
+	if !ok || len(attachments) == 0 {
+		return ""
+	}
+	first, ok := attachments[0].(map[string]any)
+	if !ok {
+		return ""
+	}
+	ext, _ := first["extension"].(string)
+	if ext == "" {
+		return ""
+	}
+
+	var payload struct {
+		Desc     string `json:"desc"`
+		Markdown string `json:"markdown"`
+		Title    string `json:"title"`
+	}
+	if err := json.Unmarshal([]byte(ext), &payload); err != nil {
+		return ""
+	}
+	for _, s := range []string{payload.Markdown, payload.Desc, payload.Title} {
+		s = strings.TrimSpace(strings.ReplaceAll(s, "[图片]", ""))
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func richImageDesc(m map[string]any) (string, bool) {

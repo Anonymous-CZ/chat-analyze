@@ -11,11 +11,13 @@ import (
 
 // SyncResult 是一次扫描的结果。
 type SyncResult struct {
-	Scanned int `json:"scanned"` // 扫描到的表情引用条数
-	Added   int `json:"added"`   // 新入库的图片数
-	Updated int `json:"updated"` // 已存在、只累加引用次数
-	Skipped int `json:"skipped"` // 文件缺失或无法读取
-	Animated int `json:"animated"` // 其中动图数量，便于判断识别是否合理
+	Scanned  int `json:"scanned"`  // 扫描到的表情引用条数
+	Added    int `json:"added"`    // 新增（含下载）的图片数
+	Updated  int `json:"updated"`  // 已存在、只累加引用次数
+	Skipped  int `json:"skipped"`  // 文件缺失或无法读取
+	Animated int `json:"animated"` // 其中动图数量
+	Fetched  int `json:"fetched"`  // 通过远端地址补下载的数量
+	Failed   int `json:"failed"`   // 下载/读取失败的条数
 }
 
 // Sync 从索引里找出表情图片并复制进表情库。
@@ -28,6 +30,9 @@ type SyncResult struct {
 func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 	var res SyncResult
 	seen := map[string]bool{}
+	// urlKey 缓存「同一地址 → 已入库的 key」，避免对同一张图重复发起下载。
+	// 群里一个表情被转几十次很常见，不缓存的话 400 条引用会变成 400 次请求。
+	urlKey := map[string]string{}
 
 	kinds := []struct {
 		kind  string
@@ -47,23 +52,52 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 				if a.Type != "sticker" && a.Type != "image" {
 					continue
 				}
-				// image 类型只有动图才算表情；sticker 类型一律收。
-				if k.kind == string(model.KindImage) && !isAnimated(a.Path) {
+				// image 类型只有在「本地文件是动图」或「远端地址像动图」时才算表情；
+				// sticker 类型一律收。
+				animatedHint := isAnimated(a.Path) || LooksAnimated(a.FileName, a.URL)
+				if k.kind == string(model.KindImage) && !animatedHint {
 					continue
 				}
 				res.Scanned++
 
 				rel := strings.TrimSpace(a.Path)
-				if rel == "" {
+				var (
+					data []byte
+					ext  string
+				)
+
+				if rel != "" {
+					full := filepath.Join(root, m.Source, m.Account, filepath.FromSlash(rel))
+					if d, e := os.ReadFile(full); e == nil && len(d) > 0 {
+						data, ext = d, normalizeExt(filepath.Ext(full))
+					}
+				}
+
+				// 本地没有（或读不出）时，用消息里的 CDN 地址补下载。
+				// 表情最常见的就是「客户端没点开过 → 没落盘 → 只有 URL」。
+				if len(data) == 0 && a.URL != "" {
+					if k, ok := urlKey[a.URL]; ok {
+						// 这个地址已经下过且入库了，只累加引用次数。
+						_ = s.Save(k, ext, nil, m.Source)
+						res.Updated++
+						continue
+					}
+					d, e, ferr := Fetch(a.URL)
+					if ferr != nil {
+						res.Failed++
+					} else {
+						data, ext = d, e
+						res.Fetched++
+					}
+				}
+				if len(data) == 0 {
 					res.Skipped++
 					continue
 				}
 
-				full := filepath.Join(root, m.Source, m.Account, filepath.FromSlash(rel))
-				key, ext, err := fileKey(full)
-				if err != nil {
-					res.Skipped++
-					continue
+				key := HashKey(data)
+				if a.URL != "" {
+					urlKey[a.URL] = key
 				}
 				if seen[key] {
 					continue
@@ -71,15 +105,8 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 				seen[key] = true
 
 				if _, ok := s.Get(key); ok {
-					// 已入库：只累加引用次数，让「用得多的表情」排在前面。
 					_ = s.Save(key, ext, nil, m.Source)
 					res.Updated++
-					continue
-				}
-
-				data, err := os.ReadFile(full)
-				if err != nil || len(data) == 0 {
-					res.Skipped++
 					continue
 				}
 				if err := s.Save(key, ext, data, m.Source); err != nil {

@@ -93,8 +93,15 @@ func (s *Service) StartStickerSync() error {
 			case res.Added == 0 && res.Updated > 0:
 				j.Message = fmt.Sprintf("没有新表情：已有 %d 张都在库中", res.Updated)
 			default:
-				j.Message = fmt.Sprintf("扫描 %d 条引用，新增 %d 张（动图 %d），已有 %d 张，跳过 %d",
-					res.Scanned, res.Added, res.Animated, res.Updated, res.Skipped)
+				msg := fmt.Sprintf("扫描 %d 条引用，新增 %d 张（动图 %d），已有 %d 张",
+					res.Scanned, res.Added, res.Animated, res.Updated)
+				if res.Fetched > 0 {
+					msg += fmt.Sprintf("，其中 %d 张由远端地址下载", res.Fetched)
+				}
+				if res.Failed > 0 {
+					msg += fmt.Sprintf("，%d 张下载失败（地址可能已过期）", res.Failed)
+				}
+				j.Message = msg
 			}
 		})
 		s.endStickerJob(err)

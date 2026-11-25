@@ -27,6 +27,11 @@ type Attachment struct {
 	Duration int    `json:"duration,omitempty"` // 秒，语音/视频
 	// Thumb 缩略图（可选），同样是归档内相对路径。
 	Thumb string `json:"thumb,omitempty"`
+	// URL 是原图在服务端的地址（可能带签名、会过期）。
+	//
+	// 存在的意义：本地缓存缺失时还能补下载——表情包尤其常见，
+	// 客户端没点开过就不会落盘，但消息里带着 CDN 地址。
+	URL string `json:"url,omitempty"`
 }
 
 // Quote 是被引用消息的摘要，只保留展示所需的最小字段。
