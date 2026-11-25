@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { exportLogLine } from "../lib/export-log";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { ExportAccount, ExportSnapshot } from "../lib/types";
@@ -54,11 +55,7 @@ export function ExportRoute() {
       if (res.events.length > 0) {
         setLogs((prev) => [
           ...prev,
-          ...res.events
-            .filter((e) => e.kind !== "phase" || e.text)
-            .map((e) => formatEvent(e.text, e.progress, e.kind))
-            .filter(Boolean)
-            .slice(-120),
+          ...res.events.map(exportLogLine).filter(Boolean).slice(-120),
         ]);
       }
       if (!res.snapshot.running) {
@@ -368,11 +365,4 @@ function Toggle({
       </span>
     </label>
   );
-}
-
-function formatEvent(text: string | undefined, p: { current: number; total: number; message?: string }, kind: string): string {
-  const body = text || p.message || "";
-  if (!body) return "";
-  const counter = p.total > 0 ? ` (${p.current}/${p.total})` : "";
-  return `${kind === "error" ? "!" : "·"} ${body}${counter}`;
 }

@@ -159,6 +159,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 		return nil
 	}
 
+	imagePaths := r.imagePathsByMessage(cid)
 	rows, err := r.db.Query(fmt.Sprintf(
 		`select * from "%s" where cid=? and ifnull(recallStatus,0)=0 order by createdAt asc;`, table), cid)
 	if err != nil {
@@ -183,7 +184,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 		for i, c := range cols {
 			row[c] = vals[i]
 		}
-		msg := r.wrapRow(row)
+		msg := r.wrapRow(row, imagePaths)
 		if err := fn(msg); err != nil {
 			return err
 		}
@@ -191,7 +192,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 	return rows.Err()
 }
 
-func (r *Reader) wrapRow(row map[string]any) model.Message {
+func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string) model.Message {
 	mid := asString(row["mid"])
 	if mid == "" {
 		mid = fmt.Sprintf("%v", row["primaryKey"])
@@ -223,10 +224,8 @@ func (r *Reader) wrapRow(row map[string]any) model.Message {
 
 	// 图片本地文件：im_image_info 里同时有 url 与 local_path，本地存在优先。
 	if m.Kind == model.KindImage {
-		if paths := r.imagePaths(m.SessionID, mid); len(paths) > 0 {
-			for _, p := range paths {
-				m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: p})
-			}
+		for _, p := range imagePaths[mid] {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "image", Path: p})
 		}
 	}
 	if m.Kind == model.KindFile {
@@ -246,23 +245,23 @@ func (r *Reader) wrapRow(row map[string]any) model.Message {
 	return m
 }
 
-func (r *Reader) imagePaths(cid, mid string) []string {
+func (r *Reader) imagePathsByMessage(cid string) map[string][]string {
 	rows, err := r.db.Query(
-		`select ifnull(local_path,'') from im_image_info where cid=? and mid=?;`, cid, mid)
+		`select mid, ifnull(local_path,'') from im_image_info where cid=?;`, cid)
 	if err != nil {
 		return nil
 	}
 	defer rows.Close()
-	var out []string
+	out := map[string][]string{}
 	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil || p == "" {
+		var mid, p string
+		if err := rows.Scan(&mid, &p); err != nil || mid == "" || p == "" {
 			continue
 		}
 		if st, err := os.Stat(p); err != nil || st.IsDir() || st.Size() < 500 {
 			continue
 		}
-		out = append(out, path.Clean(filepathToSlash(p)))
+		out[mid] = append(out[mid], path.Clean(filepathToSlash(p)))
 	}
 	return out
 }
