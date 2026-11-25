@@ -87,11 +87,14 @@ web               React 19 + TS + Tailwind + Vite
 开发界面时：先 `.\dist\chat-analyze.exe serve -data .\data`，再在 `web/` 下 `npm run dev`
 （vite 已配置把 `/api` 与 `/media` 代理到 `127.0.0.1:8099`）。
 
-生成示例数据（不含真实聊天记录）：
+想先看界面但没有真实数据？生成一份演示归档（虚构人名与对话，不含任何真实聊天记录）：
 
 ```powershell
-go run -tags sqlite_fts5 ./cmd/mkfixture -out ./data
+go run -tags sqlite_fts5 ./cmd/mkfixture        # 输出到 ./data-demo
+.\dist\chat-analyze.exe up -data .\data-demo    # 用演示数据启动
 ```
+
+演示数据不会写进 `./data`，避免和自己的真实归档混在一起。
 
 ## 当前支持与已知限制
 

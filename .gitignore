@@ -15,6 +15,7 @@
 
 # 运行期数据，严禁入库
 /data/
+/data-demo/
 /logs/
 *.log
 *.fts.db

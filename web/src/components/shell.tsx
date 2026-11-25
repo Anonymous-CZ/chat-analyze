@@ -81,6 +81,11 @@ export function TopBar() {
           <kbd className="rounded-sm bg-elevated px-1 text-micro text-tertiary">⌘K</kbd>
         </button>
 
+        <Button variant="secondary" size="sm" onClick={() => navigate("export")} title="导出聊天记录">
+          <Upload className="h-3.5 w-3.5" />
+          导出数据
+        </Button>
+
         <Button variant="ghost" size="sm" onClick={() => setAiOpen(true)} title="AI 分析">
           <Sparkles className="h-3.5 w-3.5" />
           AI 分析

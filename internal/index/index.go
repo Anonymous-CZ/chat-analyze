@@ -111,6 +111,9 @@ func (x *Index) Sync(root string) (Stats, error) {
 		return st, err
 	}
 
+	// seen 记录本轮真实存在的 来源+账号，用于清理已被删除的归档。
+	seen := map[string]bool{}
+
 	for _, srcEntry := range entries {
 		if !srcEntry.IsDir() || strings.HasPrefix(srcEntry.Name(), ".") {
 			continue
@@ -131,6 +134,7 @@ func (x *Index) Sync(root string) (Stats, error) {
 				continue
 			}
 			manifest := rd.Manifest()
+			seen[manifest.Source+"\x00"+manifest.Account] = true
 			fp := fingerprint(manifest)
 			if x.isSynced(manifest.Source, manifest.Account, fp) {
 				st.Skipped++
@@ -146,8 +150,66 @@ func (x *Index) Sync(root string) (Stats, error) {
 		}
 	}
 
+	// 归档被删掉/换了目录时，索引里的旧数据必须一起清掉，
+	// 否则界面会一直显示已经不存在的会话。
+	if err := x.pruneMissing(seen); err != nil {
+		return st, err
+	}
+
 	st.ElapsedMS = time.Since(start).Milliseconds()
 	return st, nil
+}
+
+// pruneMissing 删除索引里已经找不到对应归档的来源/账号数据。
+func (x *Index) pruneMissing(seen map[string]bool) error {
+	rows, err := x.db.Query(`select source, account from (
+		select distinct source, account from session
+		union select distinct source, account from msg
+		union select distinct source, account from sync_state);`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var stale [][2]string
+	for rows.Next() {
+		var src, acc string
+		if err := rows.Scan(&src, &acc); err != nil {
+			return err
+		}
+		if !seen[src+"\x00"+acc] {
+			stale = append(stale, [2]string{src, acc})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+
+	tx, err := x.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	for _, k := range stale {
+		for _, stmt := range []string{
+			`delete from msg_fts where source=? and account=?;`,
+			`delete from msg where source=? and account=?;`,
+			`delete from session where source=? and account=?;`,
+			`delete from sync_state where source=? and account=?;`,
+		} {
+			if _, err = tx.Exec(stmt, k[0], k[1]); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func fingerprint(m archive.Manifest) string {

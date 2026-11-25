@@ -2,7 +2,11 @@
 //
 // 严禁把真实聊天数据提交进仓库；需要复现界面问题时用这个工具造数据。
 //
-//	go run ./cmd/mkfixture -out ./data
+// 默认输出到 ./data-demo 而不是 ./data：演示数据不能混进真实归档目录，
+// 否则用户会以为自己的聊天记录里多了两个不存在的账号，也会挡住首次的导出引导。
+//
+//	go run ./cmd/mkfixture
+//	go run ./cmd/chat-analyze up -data ./data-demo
 package main
 
 import (
@@ -22,7 +26,7 @@ import (
 )
 
 func main() {
-	out := flag.String("out", "./data", "归档根目录")
+	out := flag.String("out", "./data-demo", "归档根目录")
 	flag.Parse()
 
 	if err := buildWechat(*out); err != nil {
@@ -32,7 +36,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println("已生成合成归档：", *out)
-	fmt.Println("启动界面：go run ./cmd/chat-analyze up -data", *out)
+	fmt.Println("查看演示：go run ./cmd/chat-analyze up -data", *out)
 }
 
 var partners = []string{"林一舟", "周明", "产品-小柯", "设计-阿岚"}
