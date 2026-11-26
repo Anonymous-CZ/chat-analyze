@@ -110,7 +110,10 @@ func (s *Service) StartStickerSync() error {
 }
 
 // StartStickerClassify 用指定模型给待标注的表情打标（后台执行）。
-func (s *Service) StartStickerClassify(modelID string) error {
+//
+// status / minHits / maxHits 来自页面筛选：只处理用户当前看得到的表情，
+// 避免「只看高引用」时仍然把整个库重新打一遍。
+func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int) error {
 	store := s.assistant.Store()
 	model, ok := store.Get(modelID)
 	if !ok {
@@ -128,11 +131,17 @@ func (s *Service) StartStickerClassify(modelID string) error {
 		return err
 	}
 
-	items, err := s.stickers.PendingForAI(60)
+	items, err := s.stickers.PendingForAI(status, minHits, maxHits, 60)
 	if err != nil {
 		return err
 	}
 	if len(items) == 0 {
+		if status == "reviewed" || status == "ignored" {
+			return errors.New("当前筛选是「已确认 / 已忽略」，没有可打标的表情")
+		}
+		if minHits > 0 || maxHits > 0 {
+			return errors.New("当前引用次数筛选下没有待标注的表情，可以放宽筛选或先扫描")
+		}
 		return errors.New("没有待标注的表情，先点「扫描表情」")
 	}
 	if err := s.beginStickerJob("classify", len(items)); err != nil {

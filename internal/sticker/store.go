@@ -233,8 +233,11 @@ func (s *Store) OpenImage(key string) (*os.File, string, int64, error) {
 	return f, it.Ext, st.Size(), nil
 }
 
-// List 按状态筛选；status 为空表示全部。
-func (s *Store) List(status string, limit int) ([]Item, Stats, error) {
+// List 按状态与引用次数筛选；status 为空 / all 表示全部，min/max 为 0 表示不限。
+//
+// 引用次数是区分「真表情」和「混进来的照片」最有效的维度：
+// 群里反复使用的表情 hits 会明显更高，误收的方形照片通常只出现一次。
+func (s *Store) List(status string, minHits, maxHits, limit int) ([]Item, Stats, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -243,9 +246,21 @@ func (s *Store) List(status string, limit int) ([]Item, Stats, error) {
 	}
 	query := selectCols
 	args := []any{}
+	var conds []string
 	if status != "" && status != "all" {
-		query += ` where status = ?`
+		conds = append(conds, `status = ?`)
 		args = append(args, status)
+	}
+	if minHits > 0 {
+		conds = append(conds, `hits >= ?`)
+		args = append(args, minHits)
+	}
+	if maxHits > 0 {
+		conds = append(conds, `hits <= ?`)
+		args = append(args, maxHits)
+	}
+	if len(conds) > 0 {
+		query += ` where ` + strings.Join(conds, ` and `)
 	}
 	query += ` order by (hits * 10 + ai_conf) desc, updated_at desc limit ?;`
 	args = append(args, limit)
@@ -340,14 +355,43 @@ func (s *Store) Bulk(keys []string, action string) (int, error) {
 	return done, tx.Commit()
 }
 
-// PendingForAI 取出可以送去打标的条目（未人工确认、未忽略）。
-func (s *Store) PendingForAI(limit int) ([]Item, error) {
+// PendingForAI 取出可以送去打标的条目。
+//
+// status / minHits 与页面上的筛选一致：AI 只处理当前筛选结果，
+// 避免明明只看「高引用」或「未标注」，却把整个库都重新打一遍。
+// status 为 all / 空时取 new+ai（人工结论与已忽略的绝不覆盖）。
+func (s *Store) PendingForAI(status string, minHits, maxHits, limit int) ([]Item, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if limit <= 0 || limit > 500 {
 		limit = 60
 	}
-	rows, err := s.db.Query(selectCols+` where status in ('new','ai') order by hits desc limit ?;`, limit)
+
+	var conds []string
+	var args []any
+	switch status {
+	case "", "all":
+		conds = append(conds, `status in ('new','ai')`)
+	case "new", "ai":
+		conds = append(conds, `status = ?`)
+		args = append(args, status)
+	default:
+		// reviewed / ignored 以及未知状态：没有可打标的条目。
+		return nil, nil
+	}
+	if minHits > 0 {
+		conds = append(conds, `hits >= ?`)
+		args = append(args, minHits)
+	}
+	if maxHits > 0 {
+		conds = append(conds, `hits <= ?`)
+		args = append(args, maxHits)
+	}
+	args = append(args, limit)
+
+	query := selectCols + ` where ` + strings.Join(conds, ` and `) +
+		` order by hits desc, updated_at desc limit ?;`
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

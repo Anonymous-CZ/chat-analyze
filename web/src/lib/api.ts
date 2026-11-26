@@ -129,9 +129,13 @@ export const api = {
 
   models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
 
-  stickers: (status?: string) =>
+  stickers: (status?: string, minHits?: number, maxHits?: number) =>
     getJSON<{ items: StickerItem[]; stats: StickerStats; job: StickerJob }>(
-      `/api/stickers${status && status !== "all" ? `?status=${status}` : ""}`,
+      `/api/stickers?${qs({
+        status: status && status !== "all" ? status : undefined,
+        minHits: minHits && minHits > 0 ? minHits : undefined,
+        maxHits: maxHits && maxHits > 0 ? maxHits : undefined,
+      })}`,
     ),
 
   stickerImage: (key: string, ext: string) => `/api/stickers/${key}/image?v=${ext}`,
@@ -142,11 +146,12 @@ export const api = {
       return r.json() as Promise<StickerJob>;
     }),
 
-  stickerClassify: (modelId: string) =>
+  // 打标范围跟随页面筛选：状态 + 引用次数区间。
+  stickerClassify: (modelId: string, status?: string, minHits?: number, maxHits?: number) =>
     fetch("/api/stickers/classify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelId }),
+      body: JSON.stringify({ modelId, status, minHits, maxHits }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
       return r.json() as Promise<StickerJob>;

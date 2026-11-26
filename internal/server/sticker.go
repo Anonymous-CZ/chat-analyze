@@ -37,9 +37,13 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 1 && parts[0] == "classify" && r.Method == http.MethodPost:
 		var in struct {
 			ModelID string `json:"modelId"`
+			Status  string `json:"status"`
+			MinHits int    `json:"minHits"`
+			MaxHits int    `json:"maxHits"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
-		if err := s.svc.StartStickerClassify(in.ModelID); err != nil {
+		// 打标范围与页面筛选一致：只处理当前状态 / 引用次数下的表情。
+		if err := s.svc.StartStickerClassify(in.ModelID, in.Status, in.MinHits, in.MaxHits); err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -108,8 +112,10 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listStickers(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
+	minHits := queryInt(r, "minHits", 0)
+	maxHits := queryInt(r, "maxHits", 0)
 	limit := queryInt(r, "limit", 500)
-	items, stats, err := s.svc.Stickers().List(status, limit)
+	items, stats, err := s.svc.Stickers().List(status, minHits, maxHits, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -15,6 +15,17 @@ const FILTERS = [
   { key: "ignored", label: "已忽略" },
 ];
 
+// 引用次数筛选：高引用通常是真表情，仅 1 次的更可能是误收的照片。
+const HITS_FILTERS = [
+  { key: "all", label: "引用次数：不限", min: 0, max: 0 },
+  { key: "eq1", label: "仅 1 次", min: 0, max: 1 },
+  { key: "ge2", label: "≥ 2 次", min: 2, max: 0 },
+  { key: "ge3", label: "≥ 3 次", min: 3, max: 0 },
+  { key: "ge5", label: "≥ 5 次", min: 5, max: 0 },
+  { key: "ge10", label: "≥ 10 次", min: 10, max: 0 },
+  { key: "ge20", label: "≥ 20 次", min: 20, max: 0 },
+];
+
 const STATUS_META: Record<string, { label: string; tone: "neutral" | "accent" | "success" | "warning" }> = {
   new: { label: "未标注", tone: "neutral" },
   ai: { label: "AI 待核对", tone: "accent" },
@@ -27,13 +38,19 @@ export function StickersRoute() {
   const qc = useQueryClient();
   const { navigate } = useApp();
   const [filter, setFilter] = useState("all");
+  // 引用次数区间：真表情会被反复引用，混进来的照片通常只出现一次。
+  const [hitsKey, setHitsKey] = useState("all");
+  const hits = HITS_FILTERS.find((f) => f.key === hitsKey) ?? HITS_FILTERS[0];
   const [picked, setPicked] = useState<string[]>([]);
   const [editing, setEditing] = useState<StickerItem | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [job, setJob] = useState<StickerJob | null>(null);
 
-  const list = useQuery({ queryKey: ["stickers", filter], queryFn: () => api.stickers(filter) });
+  const list = useQuery({
+    queryKey: ["stickers", filter, hitsKey],
+    queryFn: () => api.stickers(filter, hits.min, hits.max),
+  });
   const models = useQuery({ queryKey: ["models"], queryFn: api.models });
   const [modelId, setModelId] = useState("");
 
@@ -49,7 +66,7 @@ export function StickersRoute() {
   useEffect(() => {
     if (!running) return;
     const timer = window.setInterval(async () => {
-      const res = await api.stickers(filter);
+      const res = await api.stickers(filter, hits.min, hits.max);
       setJob(res.job);
       if (!res.job.running) {
         setJob(res.job);
@@ -57,7 +74,7 @@ export function StickersRoute() {
       }
     }, 800);
     return () => window.clearInterval(timer);
-  }, [running, filter, qc]);
+  }, [running, filter, hitsKey, qc]);
 
   const activeModel = useMemo(
     () => models.data?.models.find((m) => m.id === modelId) ?? models.data?.models[0],
@@ -80,7 +97,7 @@ export function StickersRoute() {
     setErr("");
     setBusy("classify");
     try {
-      setJob(await api.stickerClassify(activeModel?.id ?? ""));
+      setJob(await api.stickerClassify(activeModel?.id ?? "", filter, hits.min, hits.max));
       qc.invalidateQueries({ queryKey: ["stickers"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -99,6 +116,18 @@ export function StickersRoute() {
       setErr(e instanceof Error ? e.message : String(e));
     }
     setBusy("");
+  };
+
+  // 单张忽略：悬浮按钮直接调用，不经过批量选择。
+  const ignoreOne = async (key: string) => {
+    setErr("");
+    try {
+      await api.stickerBulk([key], "ignore");
+      setPicked((prev) => prev.filter((k) => k !== key));
+      qc.invalidateQueries({ queryKey: ["stickers"] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const toggle = (key: string) =>
@@ -170,7 +199,20 @@ export function StickersRoute() {
             variant="primary"
             size="md"
             onClick={runClassify}
-            disabled={busy !== "" || running || (models.data?.models.length ?? 0) === 0}
+            disabled={
+              busy !== "" ||
+              running ||
+              (models.data?.models.length ?? 0) === 0 ||
+              filter === "reviewed" ||
+              filter === "ignored"
+            }
+            title={
+              filter === "reviewed" || filter === "ignored"
+                ? "当前筛选下没有可打标的表情"
+                : hits.min > 0 || hits.max > 0
+                  ? "只处理当前引用次数筛选下的待标注表情"
+                  : "只处理当前筛选下的待标注表情"
+            }
           >
             {busy === "classify" ? <Spinner className="h-3 w-3" /> : <Sparkles className="h-3.5 w-3.5" />}
             AI 打标
@@ -183,7 +225,7 @@ export function StickersRoute() {
         <Stat label="未标注" value={stats?.new ?? 0} />
         <Stat label="AI 待核对" value={stats?.ai ?? 0} />
         <Stat label="已确认" value={stats?.reviewed ?? 0} />
-        <Stat label="引用次数" value={stats?.hits ?? 0} />
+        <Stat label="累计引用" value={stats?.hits ?? 0} />
       </div>
 
       {job && (job.message || job.error) ? (
@@ -224,7 +266,7 @@ export function StickersRoute() {
         </div>
       ) : null}
 
-      <div className="mt-4 flex items-center gap-1">
+      <div className="mt-4 flex flex-wrap items-center gap-1">
         {FILTERS.map((f) => (
           <button
             key={f.key}
@@ -240,6 +282,22 @@ export function StickersRoute() {
             {f.label}
           </button>
         ))}
+        <select
+          value={hitsKey}
+          onChange={(e) => setHitsKey(e.target.value)}
+          title="按被引用次数筛选：混进来的照片通常只出现一次"
+          className="ml-1 h-7 cursor-pointer rounded-md border border-line-strong bg-inset px-1.5 text-small text-secondary focus:border-accent focus:outline-none"
+        >
+          {HITS_FILTERS.map((f) => (
+            <option key={f.key} value={f.key}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+        <span className="ml-1 text-micro text-tertiary tnum">{items.length} 张</span>
+        {hits.min > 0 || hits.max > 0 ? (
+          <span className="text-micro text-tertiary">AI 打标只处理这些</span>
+        ) : null}
         {picked.length > 0 ? (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-small text-tertiary">已选 {picked.length}</span>
@@ -291,6 +349,7 @@ export function StickersRoute() {
               picked={picked.includes(it.key)}
               onToggle={() => toggle(it.key)}
               onEdit={() => setEditing(it)}
+              onIgnore={() => ignoreOne(it.key)}
             />
           ))}
         </div>
@@ -324,11 +383,13 @@ function StickerCard({
   picked,
   onToggle,
   onEdit,
+  onIgnore,
 }: {
   item: StickerItem;
   picked: boolean;
   onToggle: () => void;
   onEdit: () => void;
+  onIgnore: () => void;
 }) {
   const meta = STATUS_META[item.status] ?? STATUS_META.new;
   const label = item.label || item.aiLabel;
@@ -356,6 +417,16 @@ function StickerCard({
         <div className="mt-1 truncate text-small text-primary">{label || "（无标签）"}</div>
       </button>
       <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        {item.status !== "ignored" ? (
+          <button
+            type="button"
+            onClick={onIgnore}
+            title="混进来的照片可以一键忽略"
+            className="rounded-sm bg-elevated px-1.5 py-0.5 text-micro text-danger hover:bg-danger/10"
+          >
+            忽略
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onEdit}
