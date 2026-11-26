@@ -311,15 +311,22 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, ima
 		// 正文里的 url 是 CDN 地址：本地缓存缺失时，表情库可以据此补下载。
 		remote := firstString(content, "url")
 		fileName := firstString(content, "filename", "fileName")
+		// 尺寸用来判断是不是表情：钉钉的表情是方形小图，
+		// 而普通照片多为长宽不等的矩形。只靠扩展名会漏掉 jpg/png 表情。
+		imgW := int(asInt(content["width"]))
+		imgH := int(asInt(content["height"]))
+
 		for _, p := range imagePaths[mid] {
 			m.Attachments = append(m.Attachments, model.Attachment{
 				Type: "image", Path: p, URL: remote, FileName: fileName,
+				Width: imgW, Height: imgH,
 			})
 		}
 		if len(imagePaths[mid]) == 0 && remote != "" {
 			// 只有远端地址、没有本地文件的消息也要保留，否则表情永远收不进来。
 			m.Attachments = append(m.Attachments, model.Attachment{
 				Type: "image", URL: remote, FileName: fileName,
+				Width: imgW, Height: imgH,
 			})
 		}
 		// 有些图片的 url 不在 content 顶层，而在 im_image_info 里；

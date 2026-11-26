@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -103,4 +105,23 @@ func extOf(contentType, url string, data []byte) string {
 func LooksAnimated(name, url string) bool {
 	s := strings.ToLower(name + " " + url)
 	return strings.Contains(s, ".gif") || strings.Contains(s, ".webp")
+}
+
+var sizeInURL = regexp.MustCompile(`(\d{2,4})x(\d{2,4})`)
+
+// LooksStickerByURL 从地址里的尺寸规格判断是不是表情。
+//
+// 钉钉取图地址形如 .../xxx.png_720x720q90.jpg：表情是方形小图，
+// 普通照片则是 1024x768 这种矩形。只看扩展名会把大量 jpg/png 表情漏掉。
+func LooksStickerByURL(url string) bool {
+	m := sizeInURL.FindStringSubmatch(url)
+	if len(m) != 3 {
+		return false
+	}
+	w, err1 := strconv.Atoi(m[1])
+	h, err2 := strconv.Atoi(m[2])
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return w == h && w <= 1024
 }

@@ -52,10 +52,13 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 				if a.Type != "sticker" && a.Type != "image" {
 					continue
 				}
-				// image 类型只有在「本地文件是动图」或「远端地址像动图」时才算表情；
-				// sticker 类型一律收。
-				animatedHint := isAnimated(a.Path) || LooksAnimated(a.FileName, a.URL)
-				if k.kind == string(model.KindImage) && !animatedHint {
+				// image 类型要判断像不像表情；sticker 类型一律收。
+				//
+				// 三条线索任一成立即可：动图、方形小图、地址里带 emoji/sticker 字样。
+				// 只看扩展名会漏掉大量静态表情（钉钉的熊猫头、表情文字图都是 jpg/png）。
+				looksSticker := isAnimated(a.Path) || LooksAnimated(a.FileName, a.URL) ||
+					isSquareSmall(a.Width, a.Height) || LooksStickerByURL(a.URL)
+				if k.kind == string(model.KindImage) && !looksSticker {
 					continue
 				}
 				res.Scanned++
@@ -126,6 +129,17 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 func isAnimated(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	return ext == ".gif" || ext == ".webp"
+}
+
+// isSquareSmall 判断「方形且不大」——表情包的典型形态。
+//
+// 钉钉取图时会带 _720x720q90 这类规格，所以阈值放宽到 768；
+// 普通照片几乎不会正好是正方形，方形头像由用户手工忽略即可。
+func isSquareSmall(w, h int) bool {
+	if w <= 0 || h <= 0 || w != h {
+		return false
+	}
+	return w <= 768
 }
 
 // fileKey 读文件算 md5，并推断扩展名。
