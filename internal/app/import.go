@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -13,11 +14,25 @@ import (
 	"github.com/chenz/chat-analyze/internal/index"
 )
 
-// ImportRequest 是从页面提交的一段「外部导出的纯文本聊天记录」。
+// 超大导入的确认阈值：解析完后才知道真实规模，所以由服务端在写库前拦截。
+const (
+	largeImportMessages = 20000
+	largeImportBytes    = 2 << 20 // 2MB 正文
+)
+
+// LargeImportError 表示本次导入超过阈值，需要用户显式确认。
+type LargeImportError struct {
+	Parsed int   `json:"parsed"`
+	Bytes  int64 `json:"bytes"`
+}
+
+func (e *LargeImportError) Error() string { return "本次导入较大，请确认后继续" }
+
+// ImportRequest 是页面提交的一次补充导入。
 //
-// 典型来源：手机端钉钉的「千问办公」——PC 端钉钉同步不全，
-// 手机端能查到的历史通过 AI 导出成文本，再补进同一份归档。
-// 文本里可以包含多个 #session 段，一次补全多个会话。
+// 三种输入按优先级：zipBase64 > jsonText > text。
+// zip 是手机端全量导出的推荐形式：6.1MB 文本打成 zip 后只有一两 MB，
+// 用户不需要在对话里分 173 批复制粘贴。
 type ImportRequest struct {
 	Source      string `json:"source"`
 	Account     string `json:"account"`
@@ -26,8 +41,13 @@ type ImportRequest struct {
 	// Self 是「我」的昵称；留空时从已有消息里自动推断。
 	Self string `json:"self,omitempty"`
 	// CreateMissing 为 true 时，归档里没有的会话会自动新建（全量补全）。
-	CreateMissing bool   `json:"createMissing"`
-	Text          string `json:"text"`
+	CreateMissing bool `json:"createMissing"`
+	// ConfirmLarge 由前端在用户确认后置为 true。
+	ConfirmLarge bool `json:"confirmLarge"`
+
+	Text      string `json:"text,omitempty"`
+	ZipBase64 string `json:"zipBase64,omitempty"`
+	JSONText  string `json:"jsonText,omitempty"`
 }
 
 // ImportResult 返回给页面用于展示导入效果。
@@ -37,6 +57,7 @@ type ImportResult struct {
 	Added    int                      `json:"added"`
 	Skipped  int                      `json:"skipped"`
 	Created  int                      `json:"created"`
+	Bytes    int64                    `json:"bytes"`
 	// Unmatched 是「归档里没有、且未允许新建」的会话名。
 	Unmatched []string `json:"unmatched,omitempty"`
 
@@ -47,10 +68,18 @@ type ImportResult struct {
 	FirstAt      *time.Time `json:"firstAt,omitempty"`
 	LastAt       *time.Time `json:"lastAt,omitempty"`
 
-	BadLines     []int       `json:"badLines,omitempty"`
-	BadLineCount int         `json:"badLineCount"`
-	Warnings     []string    `json:"warnings,omitempty"`
+	// BadLines 是格式化后的坏消息位置，例如「施睿华.txt 第 12 行」。
+	BadLines     []string `json:"badLines,omitempty"`
+	BadLineCount int      `json:"badLineCount"`
+	Files        []string `json:"files,omitempty"`
+	Ignored      []string `json:"ignored,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
 	Synced       index.Stats `json:"synced"`
+}
+
+// needsConfirm 判断是否需要用户确认后再写入。
+func needsConfirm(messages int, bytes int64) bool {
+	return messages > largeImportMessages || bytes > largeImportBytes
 }
 
 // normalizeSelf 过滤提示词里的占位符，避免被当成真实昵称。
@@ -80,9 +109,6 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 	if err := archive.SafeRel(req.Account); err != nil {
 		return res, fmt.Errorf("账号标识非法: %w", err)
 	}
-	if strings.TrimSpace(req.Text) == "" {
-		return res, errors.New("导入内容为空")
-	}
 
 	// 导出会把整份归档目录原子替换掉，此时再往 imports/ 里追写会写到即将被删除的目录。
 	s.job.mu.Lock()
@@ -92,11 +118,20 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 		return res, errors.New("正在导出，请等导出结束后再导入补充记录")
 	}
 
-	dir := filepath.Join(s.cfg.DataRoot, req.Source, req.Account)
-
-	doc, err := importer.Parse(req.Text)
+	doc, err := parseImportPayload(req)
 	if err != nil {
 		return res, err
+	}
+	if total := doc.TotalMessages(); total == 0 {
+		return res, errors.New("没有解析到任何消息")
+	}
+	res.Bytes = doc.Bytes
+	res.Files = doc.Files
+	res.Ignored = doc.Ignored
+
+	// 先确认规模再写库：6.1MB / 8.6 万条的全量导入要几十秒，不能悄悄开始。
+	if !req.ConfirmLarge && needsConfirm(doc.TotalMessages(), doc.Bytes) {
+		return res, &LargeImportError{Parsed: doc.TotalMessages(), Bytes: doc.Bytes}
 	}
 
 	sections := doc.Sections
@@ -110,6 +145,8 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 	if self == "" {
 		self = normalizeSelf(doc.Meta.Self)
 	}
+
+	dir := filepath.Join(s.cfg.DataRoot, req.Source, req.Account)
 
 	// 同一时刻只允许一个导入：两次并发写入会打乱去重与版本号。
 	s.importMu.Lock()
@@ -148,16 +185,32 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 		}
 	}
 
-	// 解析失败的行不阻断导入，但必须让用户知道「有内容没进来」。
-	res.BadLineCount = len(doc.Skipped)
-	if len(doc.Skipped) > 20 {
-		res.BadLines = doc.Skipped[:20]
-	} else {
-		res.BadLines = doc.Skipped
+	// 解析失败的消息不阻断导入，但必须让用户知道「哪份文件的第几条没进来」。
+	res.BadLineCount = len(doc.BadLines)
+	for i, b := range doc.BadLines {
+		if i >= 20 {
+			break
+		}
+		if b.File != "" {
+			res.BadLines = append(res.BadLines, fmt.Sprintf("%s 第 %d 行", b.File, b.Line))
+		} else {
+			res.BadLines = append(res.BadLines, fmt.Sprintf("第 %d 行", b.Line))
+		}
 	}
 	if res.BadLineCount > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"有 %d 行无法识别（时间或制表符分隔不对），已跳过；可对照提示词重新导出这几条", res.BadLineCount))
+			"有 %d 条消息无法识别（时间或制表符分隔不对），已跳过", res.BadLineCount))
+	}
+	if len(doc.Ignored) > 0 {
+		shown := doc.Ignored
+		if len(shown) > 5 {
+			shown = shown[:5]
+		}
+		msg := "压缩包里跳过了 " + fmt.Sprint(len(doc.Ignored)) + " 个文件：" + strings.Join(shown, "、")
+		if len(doc.Ignored) > 5 {
+			msg += " 等"
+		}
+		res.Warnings = append(res.Warnings, msg)
 	}
 	if len(merged.Unmatched) > 0 {
 		shown := merged.Unmatched
@@ -173,7 +226,7 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 	}
 	if doc.Meta.Platform != "" && doc.Meta.Platform != req.Source {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"文本头部标注的来源是 %s，但导入到了 %s，请确认没有选错", doc.Meta.Platform, req.Source))
+			"导入内容标注的来源是 %s，但导入到了 %s，请确认没有选错", doc.Meta.Platform, req.Source))
 	}
 
 	// 索引失败不影响已写入的数据：下次启动或手动同步会自动补上。
@@ -184,4 +237,37 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 		res.Synced = st
 	}
 	return res, nil
+}
+
+// parseImportPayload 按 zip > json > text 的优先级选择解析器。
+func parseImportPayload(req ImportRequest) (importer.Document, error) {
+	if strings.TrimSpace(req.ZipBase64) != "" {
+		data, err := decodeBase64(req.ZipBase64)
+		if err != nil {
+			return importer.Document{}, fmt.Errorf("zip 内容不是合法 base64: %w", err)
+		}
+		if len(data) > 48<<20 {
+			return importer.Document{}, errors.New("压缩包超过 48MB，请拆分后再导入")
+		}
+		return importer.ParseZip(data)
+	}
+	if strings.TrimSpace(req.JSONText) != "" {
+		return importer.ParseJSON([]byte(req.JSONText))
+	}
+	if strings.TrimSpace(req.Text) != "" {
+		return importer.Parse(req.Text)
+	}
+	return importer.Document{}, errors.New("导入内容为空")
+}
+
+// decodeBase64 兼容标准 / 无填充 base64 与 data URL 前缀。
+func decodeBase64(s string) ([]byte, error) {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, "base64,"); i >= 0 {
+		s = s[i+len("base64,"):]
+	}
+	if data, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	return base64.RawStdEncoding.DecodeString(s)
 }

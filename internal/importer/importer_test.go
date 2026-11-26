@@ -42,8 +42,8 @@ func TestParseMultiSections(t *testing.T) {
 	if doc.Sections[1].Meta.Session != "另一个会话" || len(doc.Sections[1].Messages) != 1 {
 		t.Fatalf("第二段解析错误: %+v", doc.Sections[1].Meta)
 	}
-	if len(doc.Skipped) != 1 || doc.Skipped[0] != 14 {
-		t.Fatalf("坏行记录错误: %+v", doc.Skipped)
+	if len(doc.BadLines) != 1 || doc.BadLines[0].Line != 14 || doc.BadLines[0].File != "" {
+		t.Fatalf("坏行记录错误: %+v", doc.BadLines)
 	}
 
 	first := doc.Sections[0].Messages[0]

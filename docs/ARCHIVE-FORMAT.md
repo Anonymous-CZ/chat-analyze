@@ -76,7 +76,11 @@
 ## imports/ 补充消息
 
 PC 端钉钉只能同步部分历史；手机端「千问办公」能查到更早的记录，按固定格式导出成文本后，
-由导入功能追加到 `imports/messages.jsonl`。它和来源数据分开存放，原因是导出是整份重写：
+由导入功能追加到 `imports/messages.jsonl`。它和来源数据分开存放，原因是导出是整份重写。
+
+导入的 zip / 固定 schema JSON 只是**传输层**：zip 在内存中解压（单文件 16MB、总量 64MB、最多 500 个条目），
+JSON 按 `{format,version,platform,self,sessions[].messages[]}` 解析，最终都转成同样的 Section 写入 `imports/`，
+归档里不会留下 zip 或 JSON 文件。
 
 - `Reader.IterateMessages` 先读 `messages.jsonl`、再读 `imports/messages.jsonl`，索引层无感知；
 - `Reader.Sessions` 合并 `sessions.jsonl` 与 `imports/sessions.jsonl`：同名会话以来源数据为准，

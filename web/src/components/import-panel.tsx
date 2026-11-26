@@ -1,24 +1,34 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCopy,
   FileUp,
   Info,
   Link2,
   Upload,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api } from "../lib/api";
+import { api, ImportConfirmError } from "../lib/api";
 import { buildImportPrompt, IMPORT_FORMAT_HINT } from "../lib/import-prompt";
 import { useApp } from "../lib/state";
-import type { ImportResult, Session } from "../lib/types";
+import type { ImportInput, ImportResult, Session } from "../lib/types";
 import { cn } from "../lib/utils";
 import { Badge, Button, Input, Panel, Spinner } from "./ui";
 
 type Mode = "all" | "single";
 
+interface PickedFile {
+  kind: "zip" | "json";
+  name: string;
+  size: number;
+  base64?: string;
+  jsonText?: string;
+}
+
 // 手机端补全：PC 端钉钉只同步了一部分历史，手机端「千问办公」能查到更多。
-// 提供固定指令 + 粘贴框；文本里可以包含多个 #session，一次补全全部会话。
+// 全量模式推荐让千问按会话生成 txt 并打包成 zip，避免几 MB 文本在对话里分上百批粘贴。
 export function ImportPanel() {
   const { navigate, setSource, setAccount, setCurrent } = useApp();
   const qc = useQueryClient();
@@ -34,6 +44,7 @@ export function ImportPanel() {
   const [self, setSelf] = useState("");
   const [selfTouched, setSelfTouched] = useState(false);
   const [text, setText] = useState("");
+  const [pickedFile, setPickedFile] = useState<PickedFile | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -109,38 +120,84 @@ export function ImportPanel() {
     }
   };
 
-  const pickFile = async (file: File | undefined) => {
-    if (!file) return;
+  const pickFile = async (f: File | undefined) => {
+    if (!f) return;
+    setErr("");
+    setResult(null);
+    const lower = f.name.toLowerCase();
     try {
-      setText(await file.text());
-      setErr("");
+      if (lower.endsWith(".zip")) {
+        if (f.size > 40 << 20) {
+          setErr("压缩包超过 40MB，请拆分后再导入（或确认里面没有混进图片/附件）");
+          return;
+        }
+        const base64 = await readBase64(f);
+        setPickedFile({ kind: "zip", name: f.name, size: f.size, base64 });
+        setText("");
+        return;
+      }
+      if (lower.endsWith(".json")) {
+        if (f.size > 32 << 20) {
+          setErr("JSON 超过 32MB，请拆分后再导入");
+          return;
+        }
+        setPickedFile({ kind: "json", name: f.name, size: f.size, jsonText: await f.text() });
+        setText("");
+        return;
+      }
+      setErr("只支持 .zip 或 .json；单个 .txt 请直接粘贴到下面的输入框");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
   };
 
   const canImport = mode === "all" ? !!account : !!current;
+  const hasPayload = !!pickedFile || text.trim().length > 0;
+
+  const buildPayload = (confirmLarge: boolean): ImportInput => ({
+    source: "dingtalk",
+    account,
+    sessionId: mode === "single" ? current?.id ?? "" : "",
+    sessionName: mode === "single" ? sessionTitle : "",
+    self,
+    createMissing: mode === "all",
+    confirmLarge,
+    ...(pickedFile?.kind === "zip"
+      ? { zipBase64: pickedFile.base64 }
+      : pickedFile?.kind === "json"
+        ? { jsonText: pickedFile.jsonText }
+        : { text }),
+  });
 
   const runImport = async () => {
     if (!canImport) {
       setErr(mode === "all" ? "请先选择归档账号" : "请先选择要补全的会话");
       return;
     }
+    if (!hasPayload) {
+      setErr("请先选择 zip / JSON 文件，或粘贴文本");
+      return;
+    }
     setErr("");
     setBusy(true);
     setResult(null);
     try {
-      const res = await api.importText({
-        source: "dingtalk",
-        account,
-        sessionId: mode === "single" ? current?.id ?? "" : "",
-        sessionName: mode === "single" ? sessionTitle : "",
-        self,
-        createMissing: mode === "all",
-        text,
-      });
+      let res: ImportResult;
+      try {
+        res = await api.importText(buildPayload(false));
+      } catch (e) {
+        // 超过 2 万条 / 2MB：后端只解析不写库，这里确认后带标记重试。
+        if (!(e instanceof ImportConfirmError)) throw e;
+        const ok = window.confirm(
+          `本次将导入约 ${e.parsed.toLocaleString()} 条消息（正文约 ${fmtBytes(e.bytes)}），` +
+            "可能需要几十秒。确定继续吗？",
+        );
+        if (!ok) return;
+        res = await api.importText(buildPayload(true));
+      }
       setResult(res);
       setText("");
+      setPickedFile(null);
       void qc.invalidateQueries({ queryKey: ["accounts"] });
       void qc.invalidateQueries({ queryKey: ["sessions"] });
       void qc.invalidateQueries({ queryKey: ["overview"] });
@@ -171,7 +228,7 @@ export function ImportPanel() {
           </h2>
           <p className="mt-1 text-small text-secondary">
             PC 端钉钉只同步了部分聊天记录。手机端钉钉里的「千问办公」能查到更早的历史，
-            让它按下面的格式导出成纯文本，再粘贴到这里补进同一份归档。
+            让它把记录导出成 zip（或 JSON / 文本），再上传到这里补进同一份归档。
           </p>
         </div>
         <div className="flex shrink-0 rounded-md border border-line-strong p-0.5">
@@ -256,9 +313,21 @@ export function ImportPanel() {
           </div>
 
           {mode === "all" ? (
-            <p className="mt-2 text-micro text-tertiary">
-              按文本里的 #session 名称自动匹配；归档里没有的会话会自动新建，PC 端重新导出也不会丢。
-            </p>
+            <>
+              <div className="mt-3 flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 p-3">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                <div className="min-w-0 text-small">
+                  <div className="text-warning">全量导出可能非常庞大，别用对话分批粘贴</div>
+                  <div className="mt-0.5 text-secondary">
+                    实测 35 个会话约 86,141 条消息、6.1MB 纯文本，按 500 条/批需要 173 批。
+                    请让千问直接生成 zip（每会话一个 txt）再上传；超过 2 万条或 2MB 会先弹确认。
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2 text-micro text-tertiary">
+                按 txt 文件名或 #session 名称自动匹配会话；归档里没有的会自动新建，PC 端重新导出也不会丢。
+              </p>
+            </>
           ) : null}
           {!self.trim() ? (
             <p className="mt-1 text-micro text-tertiary">
@@ -290,21 +359,21 @@ export function ImportPanel() {
             </pre>
             <p className="mt-1.5 text-micro text-tertiary">
               {mode === "all"
-                ? "指令会让它逐个会话导出、按 #session 分段；消息多时按它给的「继续」分批，最后拼在一起粘回来。"
+                ? "指令会要求它按会话生成 txt 并打包成 zip；如果它只能回对话文本，也可以粘回来（但会非常慢）。"
                 : sessionId
-                  ? "指令里的会话名和昵称已经填好；发给它之后，按它给的「继续」提示分批导出即可。"
+                  ? "指令里的会话名和昵称已经填好；它可以直接给你一个 txt，也可以粘文本。"
                   : "先选好会话，指令里的会话名和「我是谁」会自动填进去。"}
             </p>
           </div>
 
           <div className="mt-5">
             <div className="mb-2 flex items-center justify-between gap-3">
-              <h3 className="text-small font-medium text-primary">② 把导出的文本粘贴回来</h3>
+              <h3 className="text-small font-medium text-primary">② 上传 zip / JSON，或粘贴文本</h3>
               <div className="flex items-center gap-2">
                 <input
                   ref={fileRef}
                   type="file"
-                  accept=".txt,.tsv,.csv,.md,text/plain"
+                  accept=".zip,.json,application/zip,application/json"
                   className="hidden"
                   onChange={(e) => {
                     void pickFile(e.target.files?.[0]);
@@ -318,33 +387,57 @@ export function ImportPanel() {
                   onClick={() => fileRef.current?.click()}
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  选择 .txt
+                  选择 zip / JSON
                 </Button>
               </div>
             </div>
 
-            <textarea
-              value={text}
-              disabled={busy}
-              spellCheck={false}
-              placeholder={
-                mode === "all"
-                  ? "把千问分批输出的代码块按顺序拼在一起粘进来，例如：\n\n#chat-analyze v1\n#self\t陈增\n\n#session\t徐广亮\ntime\tsender\ttext\n2026-11-20 09:12:33\t徐广亮\t早上好\n\n#session\t项目群\n..."
-                  : "把千问输出的代码块整段粘进来，例如：\n\n#chat-analyze v1\n#session\t徐广亮\n#self\t陈增\ntime\tsender\ttext\n2026-11-20 09:12:33\t徐广亮\t早上好"
-              }
-              onChange={(e) => {
-                setText(e.target.value);
-                setResult(null);
-              }}
-              className="min-h-[150px] w-full resize-y rounded-md border border-line-strong bg-inset p-3 font-mono text-micro leading-relaxed text-primary placeholder:text-tertiary focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-            />
+            {pickedFile ? (
+              <div className="flex items-center gap-2 rounded-md border border-line bg-inset px-3 py-2 text-small">
+                <FileUp className="h-4 w-4 shrink-0 text-tertiary" />
+                <span className="min-w-0 flex-1 truncate text-primary">{pickedFile.name}</span>
+                <span className="shrink-0 text-micro text-tertiary tnum">
+                  {fmtBytes(pickedFile.size)}
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title="移除文件，改用粘贴"
+                  className="shrink-0 rounded-sm p-1 text-tertiary hover:bg-elevated hover:text-primary disabled:opacity-40"
+                  onClick={() => setPickedFile(null)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <textarea
+                value={text}
+                disabled={busy}
+                spellCheck={false}
+                placeholder={
+                  mode === "all"
+                    ? "也可以把千问输出的文本粘进来（会很慢）。推荐的 zip 格式：\n\n施睿华.txt\n#self\t陈增\ntime\tsender\ttext\n2026-11-20 09:12:33\t施睿华\t早上好\n\n项目群.txt\n..."
+                    : "把千问输出的代码块整段粘进来，例如：\n\n#chat-analyze v1\n#session\t徐广亮\n#self\t陈增\ntime\tsender\ttext\n2026-11-20 09:12:33\t徐广亮\t早上好"
+                }
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setResult(null);
+                }}
+                className="min-h-[150px] w-full resize-y rounded-md border border-line-strong bg-inset p-3 font-mono text-micro leading-relaxed text-primary placeholder:text-tertiary focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              />
+            )}
+            {pickedFile ? (
+              <p className="mt-1.5 text-micro text-tertiary">
+                导入时会由后端解压/解析该文件；移除后可改用粘贴。
+              </p>
+            ) : null}
 
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <Button
                 variant="primary"
                 size="md"
                 onClick={runImport}
-                disabled={busy || !canImport || !text.trim()}
+                disabled={busy || !canImport || !hasPayload}
               >
                 {busy ? <Spinner className="h-3.5 w-3.5" /> : <Upload className="h-4 w-4" />}
                 {busy ? "正在导入…" : mode === "all" ? "导入全部会话" : "导入到该会话"}
@@ -387,6 +480,7 @@ function ResultCard({
         {result.added > 0 ? "导入完成" : "没有新增消息"}
       </div>
       <div className="mt-1 text-small text-secondary tnum">
+        {result.files?.length ? `${result.files.length} 个文件 · ` : ""}
         解析 {result.parsed} 条 · 新增 {result.added} 条 · 跳过 {result.skipped} 条重复
         {result.created > 0 ? ` · 新建 ${result.created} 个会话` : ""}
       </div>
@@ -422,9 +516,9 @@ function ResultCard({
 
       {result.badLineCount > 0 ? (
         <div className="mt-1 text-micro text-warning tnum">
-          有 {result.badLineCount} 行格式不符
+          有 {result.badLineCount} 条消息格式不符
           {result.badLines?.length
-            ? `（第 ${result.badLines.slice(0, 5).join("、")} 行${result.badLineCount > 5 ? " 等" : ""}）`
+            ? `（${result.badLines.slice(0, 5).join("、")}${result.badLineCount > 5 ? " 等" : ""}）`
             : ""}
         </div>
       ) : null}
@@ -479,6 +573,26 @@ function fmtDate(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso;
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function fmtBytes(n: number): string {
+  if (!n) return "0";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result ?? "");
+      const i = s.indexOf(",");
+      resolve(i >= 0 ? s.slice(i + 1) : s);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
 }
 
 function fallbackCopy(text: string): boolean {

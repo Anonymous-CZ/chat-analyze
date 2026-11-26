@@ -1,11 +1,11 @@
-// Package importer 把外部 AI（手机端「千问办公」等）导出的纯文本聊天记录，
+// Package importer 把外部 AI（手机端「千问办公」等）导出的聊天记录，
 // 解析成归档里的补充消息。
 //
 // 设计取舍：
 //   - 走 imports/ 而不是重写 messages.jsonl：归档是导出器整份重写的产物，
 //     任何一次 PC 端重导都会覆盖，补充数据必须独立存放；
-//   - 格式面向「大模型一次性输出」：Tab 分隔、一行一条、会话用 #session 分段，
-//     同时容忍 Markdown 代码块外壳与表格写法，降低复制粘贴的失败率。
+//   - 解析入口统一产出 Document：粘贴文本、zip 内的多个 txt、固定 schema 的 JSON
+//     都走同一套 Section + Merge 逻辑，去重与索引语义完全一致。
 package importer
 
 import (
@@ -35,15 +35,36 @@ type Section struct {
 	LastAt   time.Time
 }
 
+// BadLine 记录一条无法识别的消息，用于告诉用户「哪份文件的第几条没进来」。
+type BadLine struct {
+	File string `json:"file,omitempty"`
+	Line int    `json:"line"`
+}
+
 // Document 是一次解析的结果。
 type Document struct {
 	// Meta 是文件级默认值（#self / #range / #platform），会复制到每个 Section。
 	Meta     Meta
 	Sections []Section
-	// Skipped 记录无法识别的行号（从 1 开始），用于提示用户。
-	Skipped []int
+	// BadLines 记录无法识别的消息；File 为空表示直接粘贴的文本。
+	BadLines []BadLine
 	// DataLines 是尝试解析为消息的总行数（不含头部与空行）。
 	DataLines int
+	// Bytes 是消息正文的总字节数，用于「超大导入」确认。
+	Bytes int64
+	// Files 是成功解析的文件名（zip 导入时非空）。
+	Files []string
+	// Ignored 是被跳过的文件及原因（不支持的类型、解析失败等）。
+	Ignored []string
+}
+
+// TotalMessages 返回解析到的消息总数。
+func (d Document) TotalMessages() int {
+	n := 0
+	for _, s := range d.Sections {
+		n += len(s.Messages)
+	}
+	return n
 }
 
 // timeLayouts 覆盖大模型最常见的几种时间写法。
@@ -74,11 +95,14 @@ var placeholderKinds = func() map[string]model.Kind {
 	return m
 }()
 
-// Parse 解析导入文本。
-//
-// 只要解析到至少一条消息就不算失败；格式不对的行记入 Skipped，
-// 由调用方决定是提示还是拒绝。
+// Parse 解析直接粘贴的文本。
 func Parse(text string) (Document, error) {
+	return parseText(text, "", "")
+}
+
+// parseText 解析一段文本；file 用于坏行定位，fallbackSession 用于
+// 「一个 txt 没有 #session 头部」时把文件名当会话名。
+func parseText(text, file, fallbackSession string) (Document, error) {
 	var doc Document
 	var cur *Section
 
@@ -96,6 +120,7 @@ func Parse(text string) (Document, error) {
 			cur = &Section{Meta: doc.Meta}
 		}
 		cur.Messages = append(cur.Messages, m)
+		doc.Bytes += int64(len(m.Text))
 		if cur.FirstAt.IsZero() || m.SentAt.Before(cur.FirstAt) {
 			cur.FirstAt = m.SentAt
 		}
@@ -175,21 +200,41 @@ func Parse(text string) (Document, error) {
 		doc.DataLines++
 		m, ok := parseRow(line)
 		if !ok {
-			doc.Skipped = append(doc.Skipped, lineNo)
+			doc.BadLines = append(doc.BadLines, BadLine{File: file, Line: lineNo})
 			continue
 		}
 		add(m)
 	}
 	flush()
 
-	total := 0
-	for _, s := range doc.Sections {
-		total += len(s.Messages)
+	// 一个文件只有一个会话、且没有写 #session 时，用文件名兜底。
+	if fallbackSession != "" && len(doc.Sections) == 1 && doc.Sections[0].Meta.Session == "" {
+		doc.Sections[0].Meta.Session = fallbackSession
 	}
-	if total == 0 {
+
+	if doc.TotalMessages() == 0 {
 		return doc, fmt.Errorf("没有解析到任何消息：每行需要是「时间 + Tab + 发送人 + Tab + 正文」")
 	}
 	return doc, nil
+}
+
+// mergeDocuments 把 src 合并进 dst（zip 内多个文件时使用）。
+func mergeDocuments(dst *Document, src Document) {
+	if dst.Meta.Self == "" {
+		dst.Meta.Self = src.Meta.Self
+	}
+	if dst.Meta.Range == "" {
+		dst.Meta.Range = src.Meta.Range
+	}
+	if dst.Meta.Platform == "" {
+		dst.Meta.Platform = src.Meta.Platform
+	}
+	dst.Sections = append(dst.Sections, src.Sections...)
+	dst.BadLines = append(dst.BadLines, src.BadLines...)
+	dst.DataLines += src.DataLines
+	dst.Bytes += src.Bytes
+	dst.Files = append(dst.Files, src.Files...)
+	dst.Ignored = append(dst.Ignored, src.Ignored...)
 }
 
 // parseHeader 解析 #key value / #key\tvalue / #key: value。
@@ -271,31 +316,33 @@ func parseRow(line string) (model.Message, bool) {
 	}
 	text := unescape(strings.TrimSpace(textCell))
 
-	m := model.Message{
+	return model.Message{
 		SentAt:     at,
 		SenderName: sender,
 		Text:       text,
-		Kind:       model.KindText,
-	}
-	if text == "" {
-		m.Kind = model.KindOther
-	}
-	if k, ok := placeholderKinds[text]; ok {
-		m.Kind = k
-	} else if m.Kind == model.KindText {
-		// 「[引用] 原文」这类带后缀的占位符也要归类，正文保持完整以便检索。
-		for ph, k := range placeholderKinds {
-			if strings.HasPrefix(text, ph) {
-				m.Kind = k
-				break
-			}
-		}
-	}
+		Kind:       inferKind(sender, text),
+	}, true
+}
+
+// inferKind 根据发送人与正文判断消息类型。
+func inferKind(sender, text string) model.Kind {
 	// 系统消息没有「人」，单独归类，前端的左右分栏也不会把它当成某个人。
 	if sender == "系统" || sender == "系统消息" || sender == "system" {
-		m.Kind = model.KindSystem
+		return model.KindSystem
 	}
-	return m, true
+	if text == "" {
+		return model.KindOther
+	}
+	if k, ok := placeholderKinds[text]; ok {
+		return k
+	}
+	// 「[引用] 原文」这类带后缀的占位符也要归类，正文保持完整以便检索。
+	for ph, k := range placeholderKinds {
+		if strings.HasPrefix(text, ph) {
+			return k
+		}
+	}
+	return model.KindText
 }
 
 func isSeparator(cells []string) bool {

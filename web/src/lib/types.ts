@@ -243,7 +243,7 @@ export interface SyncStats {
   elapsedMs: number;
 }
 
-/** 外部导出的纯文本聊天记录，补进已有归档会话 */
+/** 外部导出的聊天记录，补进已有归档会话；zip > json > text 三选一 */
 export interface ImportInput {
   source: string;
   account: string;
@@ -253,7 +253,13 @@ export interface ImportInput {
   self?: string;
   /** 归档里没有的会话自动新建（全量补全） */
   createMissing?: boolean;
-  text: string;
+  /** 用户已确认超大导入 */
+  confirmLarge?: boolean;
+  text?: string;
+  /** zip 压缩包的 base64（内含 txt 或 chat-analyze.json） */
+  zipBase64?: string;
+  /** 直接上传的固定 schema JSON */
+  jsonText?: string;
 }
 
 export interface ImportSessionResult {
@@ -280,8 +286,12 @@ export interface ImportResult {
   sessionTotal?: number;
   firstAt?: string;
   lastAt?: string;
-  badLines?: number[];
+  bytes?: number;
+  /** 格式化后的坏消息位置，例如「施睿华.txt 第 12 行」 */
+  badLines?: string[];
   badLineCount: number;
+  files?: string[];
+  ignored?: string[];
   warnings?: string[];
   synced: SyncStats;
 }

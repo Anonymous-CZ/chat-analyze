@@ -41,11 +41,28 @@ function errMessage(status: number, body: string): string {
   return `请求失败（${status}）`;
 }
 
-function safeJSON(text: string): { error?: string } | null {
+function safeJSON(text: string): Record<string, unknown> | null {
   const t = text.trim();
   if (!t.startsWith("{")) return null;
-  const v = JSON.parse(t) as { error?: string };
-  return v;
+  try {
+    return JSON.parse(t) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** 后端要求确认的超大导入（HTTP 409 confirm_large）。 */
+export class ImportConfirmError extends Error {
+  readonly code = "confirm_large";
+  readonly parsed: number;
+  readonly bytes: number;
+
+  constructor(parsed: number, bytes: number) {
+    super("本次导入较大，请确认后继续");
+    this.name = "ImportConfirmError";
+    this.parsed = parsed;
+    this.bytes = bytes;
+  }
 }
 
 export interface SessionQuery {
@@ -88,16 +105,27 @@ export const api = {
       (r) => r.json() as Promise<SyncStats>,
     ),
 
-  // 导入外部导出的纯文本聊天记录（手机端千问等），自动建索引。
-  importText: (input: ImportInput) =>
-    fetch("/api/import", {
+  // 导入外部导出的聊天记录（zip / JSON / 文本），自动建索引。
+  // 超过阈值时后端返回 409 confirm_large，这里抛出可识别的错误供页面二次确认。
+  importText: async (input: ImportInput): Promise<ImportResult> => {
+    const resp = await fetch("/api/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
-    }).then(async (r) => {
-      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
-      return r.json() as Promise<ImportResult>;
-    }),
+    });
+    const body = await resp.text();
+    if (!resp.ok) {
+      const info = safeJSON(body);
+      if (resp.status === 409 && info?.code === "confirm_large") {
+        throw new ImportConfirmError(
+          typeof info.parsed === "number" ? info.parsed : 0,
+          typeof info.bytes === "number" ? info.bytes : 0,
+        );
+      }
+      throw new Error(errMessage(resp.status, body));
+    }
+    return JSON.parse(body) as ImportResult;
+  },
 
   models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
 
