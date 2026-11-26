@@ -298,6 +298,35 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, ima
 			m.Quote = &model.Quote{Sender: sender, Text: text}
 		}
 	}
+
+	// 富文本引用：正文是一段钉钉风格的 Markdown，直接显示会露出
+	// 「> ###### 徐广亮」和整个 CDN 链接。这里拆成 引用人 / 引用图 / 正文。
+	if int(contentType) == ctRichText {
+		if md := attachmentMarkdown(content); strings.Contains(md, "![") || strings.Contains(md, ">") {
+			parsed := ParseQuoteMarkdown(md)
+			if parsed.Text != "" {
+				m.Text = parsed.Text
+			}
+			if parsed.Sender != "" {
+				m.Quote = &model.Quote{Sender: parsed.Sender, Text: parsed.QuoteText}
+				m.Kind = model.KindQuote
+			}
+			if parsed.ImageURL != "" {
+				replaced := false
+				for i := range m.Attachments {
+					if m.Attachments[i].URL == "" {
+						m.Attachments[i].URL = parsed.ImageURL
+						replaced = true
+					}
+				}
+				if !replaced {
+					m.Attachments = append(m.Attachments, model.Attachment{
+						Type: "image", URL: parsed.ImageURL,
+					})
+				}
+			}
+		}
+	}
 	if isSelf {
 		m.Extra["dingtalk:self"] = "1"
 	}

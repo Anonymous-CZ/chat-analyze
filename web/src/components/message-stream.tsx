@@ -162,6 +162,14 @@ function MessageBody({ msg }: { msg: Message }) {
           </>
         );
       }
+      if (isRemoteOnly(img.path)) {
+        return (
+          <>
+            <MissingImage url={img.url} note="[图片未缓存，仅存有远端地址]" />
+            {caption}
+          </>
+        );
+      }
       return (
         <>
           <a
@@ -201,9 +209,10 @@ function MessageBody({ msg }: { msg: Message }) {
     case "quote": {
       // 钉钉的引用消息常是「图片 + 一句话」：两样都要给，缺一样用户就得回客户端核对。
       const img = media.find((a) => a.type.startsWith("image"));
+      const hasLocal = img && !isRemoteOnly(img.path);
       return (
         <>
-          {img ? (
+          {hasLocal ? (
             <a
               href={mediaURL(src, acc, img.path)}
               target="_blank"
@@ -217,6 +226,10 @@ function MessageBody({ msg }: { msg: Message }) {
                 className="max-h-[360px] max-w-full object-contain"
               />
             </a>
+          ) : img ? (
+            <div className="mb-1.5">
+              <MissingImage url={img.url} note="[引用图片未缓存]" />
+            </div>
           ) : null}
           {msg.text ? (
             <p className="prose-msg whitespace-pre-wrap">{msg.text}</p>
@@ -229,6 +242,9 @@ function MessageBody({ msg }: { msg: Message }) {
     case "sticker": {
       const sticker = media.find((a) => a.type === "sticker");
       if (!sticker) return <Placeholder text="[表情]" />;
+      if (isRemoteOnly(sticker.path)) {
+        return <MissingImage url={sticker.url} note="[表情未缓存]" />;
+      }
       return (
         <img
           src={mediaURL(src, acc, sticker.path)}
@@ -277,6 +293,31 @@ function MessageBody({ msg }: { msg: Message }) {
 
 function Placeholder({ text }: { text: string }) {
   return <span className="text-small text-tertiary">{text}</span>;
+}
+
+// 导出时本地没有文件、只留了 CDN 地址的附件，path 是 remote/<hash>.url 占位。
+// 这种路径请求 /media 必然 404，直接当 <img src> 会显示破图，所以要单独判断。
+export function isRemoteOnly(path?: string): boolean {
+  return Boolean(path && path.replace(/\\/g, "/").startsWith("remote/"));
+}
+
+function MissingImage({ url, note }: { url?: string; note: string }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-small text-tertiary">{note}</span>
+      {url ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="truncate text-micro text-info hover:underline"
+          title={url}
+        >
+          打开原始地址（可能已过期）
+        </a>
+      ) : null}
+    </div>
+  );
 }
 
 function placeholderOf(kind: string): string {

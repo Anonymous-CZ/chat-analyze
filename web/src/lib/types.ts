@@ -41,6 +41,8 @@ export interface Attachment {
   height?: number;
   duration?: number;
   thumb?: string;
+  /** 原图在服务端的地址（可能带签名、会过期），本地缺失时可作为兜底 */
+  url?: string;
 }
 
 export interface Quote {

@@ -2,10 +2,37 @@ package dingtalk
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/chenz/chat-analyze/internal/model"
 )
+
+// 卡片正文常是 Markdown，直接显示会露出链接与图片语法。
+var (
+	mdImageRe = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	mdLinkRe  = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	mdHeadRe  = regexp.MustCompile(`(?m)^#{1,6}\s*`)
+)
+
+// CleanMarkdown 去掉 Markdown 语法，只留人能读的文字。
+//
+//	![](https://.../x.jpg)  →  （删除）
+//	[朱婕妤](dingtalk://...) →  朱婕妤
+//	### 标题                 →  标题
+func CleanMarkdown(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = mdImageRe.ReplaceAllString(s, "")
+	s = mdLinkRe.ReplaceAllString(s, "$1")
+	s = mdHeadRe.ReplaceAllString(s, "")
+	// 折叠多余空行，避免摘要里出现大段空白。
+	for strings.Contains(s, "\n\n\n") {
+		s = strings.ReplaceAll(s, "\n\n\n", "\n\n")
+	}
+	return strings.TrimSpace(s)
+}
 
 // 钉钉 contentType 常量。数值来自逆向与源项目 config.py 的 CONTENT_TYPE_NAMES，
 // 这里是唯一的映射点（前端不再维护第二份）。
@@ -65,7 +92,13 @@ func kindOfContent(ct int) model.Kind {
 // textOf 从 JSON 正文里抽取可读文本。
 //
 // 目标是「摊平成纯文本」：任何 contentType 都不允许把原始 JSON 交给前端或 AI。
+// textOf 统一出口：任何分支抽出来的文字都过一次 Markdown 清理，
+// 避免卡片里的 "### 标题"、"[名字](dingtalk://...)" 直接漏到界面上。
 func textOf(ct int, m map[string]any) string {
+	return CleanMarkdown(textOfRaw(ct, m))
+}
+
+func textOfRaw(ct int, m map[string]any) string {
 	switch ct {
 	case ctImage, ctVoice, ctVideo:
 		return ""
@@ -119,8 +152,10 @@ func extractRich(m map[string]any) string {
 		case map[string]any:
 			for _, k := range []string{"text", "title", "desc", "content", "subtitle"} {
 				if s, ok := t[k]; ok {
-					if str := asString(s); strings.TrimSpace(str) != "" {
-						parts = append(parts, strings.TrimSpace(str))
+					str := strings.TrimSpace(asString(s))
+					// 只收「人话」：卡片里的跳转链接、base64、JSON 片段当正文会污染列表。
+					if str != "" && looksLikeText(str) {
+						parts = append(parts, str)
 					}
 				}
 			}
@@ -148,6 +183,108 @@ func extractRich(m map[string]any) string {
 		out = append(out, p)
 	}
 	return strings.Join(out, "\n")
+}
+
+// attachmentMarkdown 取附件里的原始 Markdown 正文（没有则返回空）。
+func attachmentMarkdown(m map[string]any) string {
+	attachments, ok := m["attachments"].([]any)
+	if !ok || len(attachments) == 0 {
+		return ""
+	}
+	first, ok := attachments[0].(map[string]any)
+	if !ok {
+		return ""
+	}
+	ext, _ := first["extension"].(string)
+	if ext == "" {
+		return ""
+	}
+	var payload struct {
+		Markdown string `json:"markdown"`
+	}
+	if err := json.Unmarshal([]byte(ext), &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.Markdown)
+}
+
+// QuoteMarkdown 是钉钉引用消息的 Markdown 结构拆解结果。
+type QuoteMarkdown struct {
+	Sender    string // 被引用消息的发送人
+	QuoteText string // 被引用的原话
+	Text      string // 自己写的回复
+	ImageURL  string // 被引用消息里的图片
+}
+
+// ParseQuoteMarkdown 拆解钉钉的引用 Markdown。
+//
+// 实际格式长这样（引用块用 "> " 前缀）：
+//
+//	> ###### 徐广亮
+//	> ![FromImage](https://down.dingtalk.com/.../xxx.jpg)
+//	> ------------------
+//	> #### 测试引用消息
+//
+// 直接当正文显示会让用户看到一堆 # 和 URL，所以必须拆开：
+// 发送人进 Quote、图片进附件、剩下的是正文。
+func ParseQuoteMarkdown(md string) QuoteMarkdown {
+	var (
+		out             QuoteMarkdown
+		quoted, reply   []string
+		afterSeparator  bool
+	)
+	for _, raw := range strings.Split(md, "\n") {
+		line := strings.TrimSpace(raw)
+		// 去掉引用前缀，可能连续多层。
+		for strings.HasPrefix(line, ">") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, ">"))
+		}
+		if line == "" {
+			continue
+		}
+		// 分隔线是「引用区」与「回复区」的边界：之前是被引用的内容，之后才是自己写的。
+		if strings.HasPrefix(line, "---") {
+			afterSeparator = true
+			continue
+		}
+		if strings.HasPrefix(line, "######") {
+			if out.Sender == "" {
+				out.Sender = strings.TrimSpace(strings.TrimPrefix(line, "######"))
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "![") {
+			if i := strings.Index(line, "]("); i >= 0 {
+				if j := strings.LastIndex(line, ")"); j > i+2 {
+					if out.ImageURL == "" {
+						out.ImageURL = strings.TrimSpace(line[i+2 : j])
+					}
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "####") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "####"))
+		}
+		// 正文里也可能混着链接语法，统一清理。
+		line = CleanMarkdown(line)
+		if line == "" {
+			continue
+		}
+		if afterSeparator {
+			reply = append(reply, line)
+		} else {
+			quoted = append(quoted, line)
+		}
+	}
+
+	out.QuoteText = strings.TrimSpace(strings.Join(quoted, "\n"))
+	out.Text = strings.TrimSpace(strings.Join(reply, "\n"))
+	// 没有分隔线时（纯引用、没有回复），整段都算被引用的原话。
+	if out.Text == "" && out.QuoteText != "" && out.Sender != "" {
+		out.Text = ""
+	}
+	return out
 }
 
 // attachmentPlain 从 attachments[0].extension 里取「人能读的那段话」。
@@ -180,12 +317,49 @@ func attachmentPlain(m map[string]any) string {
 		return ""
 	}
 	for _, s := range []string{payload.Markdown, payload.Desc, payload.Title} {
-		s = strings.TrimSpace(strings.ReplaceAll(s, "[图片]", ""))
+		s = CleanMarkdown(strings.ReplaceAll(s, "[图片]", ""))
 		if s != "" {
 			return s
 		}
 	}
 	return ""
+}
+
+// looksLikeText 粗判一段字符串是不是「人能读的话」。
+//
+// 钉钉卡片里混着 `{dingtalk://dingtalkclient/...}`、`|||{SIAELAg...}` 这类
+// 结构化片段，直接当正文会让会话列表出现一串乱码。
+func looksLikeText(s string) bool {
+	r := []rune(s)
+	if len(r) < 2 {
+		return false
+	}
+	noise := 0
+	for _, c := range r {
+		switch c {
+		case '{', '}', '|', '\\', '"', '<', '>', '=':
+			noise++
+		}
+	}
+	// 符号占比过高（>25%）基本就是 JSON/URL 而不是自然语言。
+	if noise*4 > len(r) {
+		return false
+	}
+	// 有中文或空格就认为可读；纯字母数字长串（base64/hash）则要求带空格。
+	hasHan, hasSpace := false, false
+	for _, c := range r {
+		if c >= 0x4E00 && c <= 0x9FFF {
+			hasHan = true
+			break
+		}
+		if c == ' ' {
+			hasSpace = true
+		}
+	}
+	if hasHan || hasSpace {
+		return true
+	}
+	return len(r) <= 16
 }
 
 func richImageDesc(m map[string]any) (string, bool) {
