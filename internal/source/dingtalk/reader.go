@@ -181,6 +181,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 
 	imagePaths := r.imagePathsByMessage(cid)
 	imageURLs := r.imageURLsByMessage(cid)
+	urlLocal := r.imageURLToLocal(cid)
 	rows, err := r.db.Query(fmt.Sprintf(
 		`select * from "%s" where cid=? and ifnull(recallStatus,0)=0 order by createdAt asc;`, table), cid)
 	if err != nil {
@@ -205,7 +206,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 		for i, c := range cols {
 			row[c] = vals[i]
 		}
-		msg := r.wrapRow(row, imagePaths, imageURLs)
+		msg := r.wrapRow(row, imagePaths, imageURLs, urlLocal)
 		if err := fn(msg); err != nil {
 			return err
 		}
@@ -213,7 +214,57 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 	return rows.Err()
 }
 
-func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, imageURLs map[string]string) model.Message {
+// imageURLToLocal 建立「远端地址 → 本地文件」的映射。
+//
+// 引用消息的 Markdown 里带的是被引用图片的 CDN 地址，而那张图通常作为
+// 另一条消息存在本地。有了这个映射就能把引用图直接显示出来，而不是让用户
+// 对着一个可能已经过期的链接发呆。
+func (r *Reader) imageURLToLocal(cid string) map[string]string {
+	rows, err := r.db.Query(
+		`select ifnull(url,''), ifnull(local_path,'') from im_image_info where cid=?;`, cid)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	out := map[string]string{}
+	for rows.Next() {
+		var u, p string
+		if err := rows.Scan(&u, &p); err != nil {
+			continue
+		}
+		u, p = normalizeURL(u), strings.TrimSpace(p)
+		if u == "" || p == "" {
+			continue
+		}
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		out[u] = p
+	}
+	return out
+}
+
+// normalizeURL 去掉查询串：同一张图在不同消息里的签名参数可能不一样，
+// 只有路径部分是稳定的。
+// truncateRunes 按字符截断，引用内容只留摘要，避免一条引用吃掉整个屏幕。
+func truncateRunes(s string, n int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n]) + "…"
+}
+
+func normalizeURL(u string) string {
+	u = strings.TrimSpace(u)
+	if i := strings.IndexByte(u, '?'); i >= 0 {
+		u = u[:i]
+	}
+	return u
+}
+
+func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, imageURLs map[string]string, urlLocal map[string]string) model.Message {
 	mid := asString(row["mid"])
 	if mid == "" {
 		mid = fmt.Sprintf("%v", row["primaryKey"])
@@ -291,11 +342,11 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, ima
 			m.Text = name
 		}
 	}
-	// 引用消息：正文（自己写的那句话）通常已经在 desc 里，
-	// 只有在正文为空时才去 payload 里捞被引用的内容，避免两段文字重复。
-	if m.Kind == model.KindQuote && m.Text == "" {
+	// 引用消息：正文（自己写的那句话）在 desc 里，被引用的内容在 payload 里。
+	// 两者是独立的两段，都要保留——只显示正文的话，用户不知道这是在回谁的话。
+	if m.Kind == model.KindQuote {
 		if sender, text := quoteOf(content); sender != "" || text != "" {
-			m.Quote = &model.Quote{Sender: sender, Text: text}
+			m.Quote = &model.Quote{Sender: sender, Text: truncateRunes(text, 200)}
 		}
 	}
 
@@ -312,17 +363,24 @@ func (r *Reader) wrapRow(row map[string]any, imagePaths map[string][]string, ima
 				m.Kind = model.KindQuote
 			}
 			if parsed.ImageURL != "" {
+				// 引用图多半就是本地已有的那张（同一会话里别人发过），
+				// 能按地址查到本地文件就直接用，查不到才留远端地址。
+				att := model.Attachment{Type: "image", URL: parsed.ImageURL}
+				if local, ok := urlLocal[normalizeURL(parsed.ImageURL)]; ok {
+					att.Path = local
+				}
 				replaced := false
 				for i := range m.Attachments {
 					if m.Attachments[i].URL == "" {
 						m.Attachments[i].URL = parsed.ImageURL
+						if m.Attachments[i].Path == "" && att.Path != "" {
+							m.Attachments[i].Path = att.Path
+						}
 						replaced = true
 					}
 				}
 				if !replaced {
-					m.Attachments = append(m.Attachments, model.Attachment{
-						Type: "image", URL: parsed.ImageURL,
-					})
+					m.Attachments = append(m.Attachments, att)
 				}
 			}
 		}

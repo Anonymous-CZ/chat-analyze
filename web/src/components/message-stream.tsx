@@ -69,8 +69,9 @@ export function MessageStream() {
         ) : (
           groups.map((g) => (
             <div key={g.day}>
-              <div className="sticky top-0 z-10 -mx-5 mb-3 flex justify-center bg-base/90 px-5 py-2 backdrop-blur">
-                <span className="rounded-full bg-elevated px-2.5 py-0.5 text-micro text-tertiary">
+              {/* 只有标签本身有底色：整行铺背景会在消息之间切出一条横带，很突兀。 */}
+              <div className="sticky top-0 z-10 flex justify-center py-2">
+                <span className="rounded-full border border-line bg-panel/95 px-2.5 py-0.5 text-micro text-tertiary shadow-sm backdrop-blur">
                   {formatDay(g.firstAt)}
                 </span>
               </div>
