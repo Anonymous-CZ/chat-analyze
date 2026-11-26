@@ -77,6 +77,18 @@ internal/app      装配层（构造函数注入，无全局状态）
 web               React 19 + TS + Tailwind + Vite
 ```
 
+## 版本与技术栈
+
+| 组件 | 版本 / 要求 | 说明 |
+| --- | --- | --- |
+| Go | 1.21.0（toolchain 1.21.13） | **锁定 1.21**：不能用 `http.Request.PathValue`、`flag.Flag.Changed`、`ServeMux` 的 `"GET /x/{id}"` 语法，需手工解析路径 / `fs.Visit` |
+| CGO | 必需（gcc） | `mattn/go-sqlite3 v1.14.22`、`go-silk`、`go-lame` 均为 cgo，构建必须带 `-tags sqlite_fts5` |
+| Node | 18+ | 仅构建前端时需要 |
+| 前端 | React 19.0 / TypeScript 5.6 / Vite 5.4 / Tailwind 3.4.17 / TanStack Query 5.62 | 数据层用 TanStack Query，路由是 40 行自研 hash 路由 |
+| 归档 schema | `schemaVersion = 1` | 只允许新增 `omitempty` 字段；版本不匹配直接报错，不静默降级 |
+| 产物 | 单文件 `chat-analyze.exe`，约 11.1 MB | 前端经 `go:embed` 打进二进制，无 WebView2 依赖 |
+| 运行平台 | Windows（目前唯一） | DPAPI 与进程内存取密钥都是 Windows 专用；模块边界已与平台解耦 |
+
 ## 构建
 
 需要 Go 1.21+、gcc（`go-sqlite3` / `go-silk` / `go-lame` 是 cgo）、Node 18+。
@@ -103,6 +115,36 @@ go run -tags sqlite_fts5 ./cmd/mkfixture        # 输出到 ./data-demo
 
 演示数据不会写进 `./data`，避免和自己的真实归档混在一起。
 
+改动后的验证基线：
+
+```powershell
+go vet -tags sqlite_fts5 ./...
+go test -tags sqlite_fts5 ./internal/...
+.\build.ps1 -WithWeb
+.\dist\chat-analyze.exe up -data .\dist\data
+```
+
+## 开发约束（不要破坏的不变量）
+
+1. **索引层不得 import 任何来源包**：`internal/index` 只能依赖 `internal/model` 与 `internal/archive`。这是整个重构的地基。
+2. **归档是唯一跨层契约**：新增 IM = 新增 `internal/source/<name>` + 在 `registry.go` 注册，索引与前端零改动。
+3. **消息类型文案单一来源**：`internal/model/kind.go` → `GET /api/meta`，前端不得硬编码中文类型名。
+4. **路径安全**：归档内路径必须过 `archive.SafeRel` / `Resolve`；`/media/*` 必须校验落在归档根内。
+5. **网络边界**：只监听 `127.0.0.1`，CORS 只放行 `localhost` / `127.0.0.1`，日志禁止打印密钥与正文。
+6. **密钥 / API Key 一律 DPAPI 加密**（`internal/platform/secret`，entropy 独立于源项目）。
+7. **不提交真实聊天数据**：`/data/`、`/data-demo/`、`/testdata/real/` 均已 gitignore，测试只用 `cmd/mkfixture` 造合成数据。
+8. **不改归档 schema 语义**：只允许新增 `omitempty` 字段，版本不匹配报错。
+
+### 踩过的坑（容易复发）
+
+- 附件 `Path` 不能留空表示「只有 URL」，会被 `SafeRel` 判为非法路径导致**整个会话导出失败**；改为写 `remote/<md5>.url` 占位。
+- 钉钉判断自己发言用 `senderId == selfUID`；`creatorType` 是「创建者类型」不是「是否本人」。
+- 钉钉 `3100` 是**引用消息**，不是富文本图片，否则引用内容与图下文字全丢。
+- `sum()` 直接 Scan 到 int，空表返回 NULL 会让 `/api/stickers` 500；必须 `ifnull(...,0)`。
+- 表情识别看 URL 里的 `_720x720` 方形规格，不能只按 `.gif/.webp` 扩展名（熊猫头是 jpg）。
+- `build.ps1 -SkipWeb` **不会**同步 `web/dist` → `internal/server/webdist`，改完前端必须用 `-WithWeb`。
+- 本机截图可用 `msedge --headless=new --screenshot`（`agent-browser` 未安装，需额外 ~500MB Chromium）。
+
 ## 当前支持与已知限制
 
 | 来源 | 支持 | 说明 |
@@ -120,10 +162,17 @@ go run -tags sqlite_fts5 ./cmd/mkfixture        # 输出到 ./data-demo
 | 导出向导（Web，无需命令行） | 已实现 |
 | 融合视图（同名会话按时间混排） | 已实现 |
 | 中文全文检索（FTS5，两字命中） | 已实现 |
-| 向量语义检索 | 未实现 |
+| 向量语义检索 | 未实现（首期明确排除，FTS5 已够用） |
 | 报告导出（Markdown/PDF） | 未实现 |
 | macOS / Linux | 未实现（DPAPI 与密钥提取是 Windows 专用） |
-| 微信 4.x 语音还原 | 未实现 |
+| 微信 4.x 语音还原 | 未实现（只有占位符） |
+
+### 已知遗留
+
+- 钉钉 `3100` 引用消息的引用人（sender）解析不到，只显示正文。
+- 钉钉 `2950` 小程序卡片（1341 条）只有 `[卡片]` 占位 —— 明确不做。
+- 约 620 张表情因 CDN 地址过期下载失败（数据源限制，重导后可刷新地址）。
+- 表情库 753 张里混入少量方形照片 / 头像，需要调阈值或人工忽略。
 
 ## 隐私与免责
 
