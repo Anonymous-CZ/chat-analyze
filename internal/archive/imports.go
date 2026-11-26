@@ -23,8 +23,9 @@ import (
 // imports/messages.jsonl 由导入功能维护；导出器不需要知道它存在，
 // 但 Writer.Commit 会在替换目录时把它原样保留下来。
 const (
-	importsDir  = "imports"
-	importsFile = "messages.jsonl"
+	importsDir         = "imports"
+	importsFile        = "messages.jsonl"
+	importsSessionsFile = "sessions.jsonl"
 
 	// ImportRevisionKey 是 manifest.extra 里的导入版本号。
 	//
@@ -36,6 +37,14 @@ const (
 // ImportsPath 返回归档内补充消息文件的绝对路径。
 func ImportsPath(dir string) string {
 	return filepath.Join(dir, importsDir, importsFile)
+}
+
+// ImportsSessionsPath 返回归档内「补充会话」文件的绝对路径。
+//
+// PC 端从未同步过的会话（尤其是手机端才有的）没有来源数据可挂靠，
+// 只能由导入功能自己定义。它和补充消息一起放在 imports/ 下，重导时保留。
+func ImportsSessionsPath(dir string) string {
+	return filepath.Join(dir, importsDir, importsSessionsFile)
 }
 
 // AppendImports 把补充消息追加到 imports/messages.jsonl。
@@ -65,6 +74,46 @@ func AppendImports(dir string, msgs []model.Message) error {
 	}
 
 	target := ImportsPath(dir)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// AppendImportedSessions 把补充会话追加到 imports/sessions.jsonl。
+//
+// 只收录「来源归档里根本不存在」的会话；能按名字对上的会话会直接复用来源的
+// sessionId，不在这里重复定义。
+func AppendImportedSessions(dir string, sessions []model.Session) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for _, s := range sessions {
+		if s.ID == "" || s.Name == "" {
+			return errors.New("补充会话缺少 ID 或名称")
+		}
+		if err := enc.Encode(s); err != nil {
+			return err
+		}
+	}
+
+	target := ImportsSessionsPath(dir)
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}

@@ -12,40 +12,52 @@ import (
 	"github.com/chenz/chat-analyze/internal/model"
 )
 
-// Options 描述一次合并：把 Messages 补进归档里的某个会话。
+// Options 描述一次合并：把 Sections 补进归档。
 type Options struct {
 	// Dir 是归档目录：<数据根>/<source>/<account>。
 	Dir string
-	// SessionID 优先；为空时按 SessionName 匹配会话名 / 备注。
-	SessionID   string
+	// SessionID 是单会话模式下的目标；为空表示按段里的 #session 名称匹配。
+	SessionID string
+	// SessionName 是单会话模式下按名字匹配的兜底。
 	SessionName string
 	// SelfName 是「我」在该会话里显示的昵称；为空时从已有消息里推断。
 	SelfName string
-	Messages []model.Message
+	// Sections 是解析出来的一段或多段会话消息。
+	Sections []Section
+	// CreateMissing 为 true 时，归档里找不到的同名会话会自动新建。
+	// 手机端全量导出会包含 PC 端从未同步过的会话，这正是补全的价值所在。
+	CreateMissing bool
 }
 
-// Result 是一次合并的统计。
-type Result struct {
+// SessionResult 是单个会话的导入结果。
+type SessionResult struct {
 	SessionID   string    `json:"sessionId"`
 	SessionName string    `json:"sessionName"`
-	Parsed      int       `json:"parsed"`
 	Added       int       `json:"added"`
 	Skipped     int       `json:"skipped"`
-	SessionTotal int      `json:"sessionTotal"`
+	Total       int       `json:"total"`
+	Created     bool      `json:"created"`
 	FirstAt     time.Time `json:"firstAt,omitempty"`
 	LastAt      time.Time `json:"lastAt,omitempty"`
 }
 
-// Merge 把补充消息写入 <Dir>/imports/messages.jsonl。
+// Result 是一次合并的统计。
+type Result struct {
+	Sessions []SessionResult `json:"sessions"`
+	Parsed   int             `json:"parsed"`
+	Added    int             `json:"added"`
+	Skipped  int             `json:"skipped"`
+	Created  int             `json:"created"`
+	// Unmatched 是「归档里找不到、且不允许新建」的会话名。
+	Unmatched []string `json:"unmatched,omitempty"`
+}
+
+// Merge 把补充消息写入 <Dir>/imports/。
 //
 // 去重口径：同一会话内「发送时间（秒）+ 发送人 + 正文」完全相同的消息视为同一条。
 // 这样 PC 端已经导出的部分不会重复出现，重复导入同一份文本也保持幂等。
 func Merge(opt Options) (Result, error) {
-	res := Result{
-		SessionID:   opt.SessionID,
-		SessionName: opt.SessionName,
-		Parsed:      len(opt.Messages),
-	}
+	var res Result
 
 	rd, err := archive.Open(opt.Dir)
 	if err != nil {
@@ -57,29 +69,41 @@ func Merge(opt Options) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	target, err := pickSession(sessions, opt.SessionID, opt.SessionName)
-	if err != nil {
-		return res, err
-	}
-	res.SessionID = target.ID
-	res.SessionName = target.Title()
 
-	existing := map[string]struct{}{}
-	existingIDs := map[string]struct{}{}
+	byID := make(map[string]model.Session, len(sessions))
+	byName := make(map[string]model.Session, len(sessions)*2)
+	for _, s := range sessions {
+		byID[s.ID] = s
+		if k := normalizeName(s.Title()); k != "" {
+			byName[k] = s
+		}
+		if k := normalizeName(s.Name); k != "" {
+			if _, exists := byName[k]; !exists {
+				byName[k] = s
+			}
+		}
+	}
+
+	// 一次遍历收集：每会话的去重键、已有 ID、消息数、本人昵称候选。
+	fps := map[string]map[string]struct{}{}
+	ids := map[string]map[string]struct{}{}
+	counts := map[string]int{}
 	selfCount := map[string]int{}
 	allSelfCount := map[string]int{}
-	existingCount := 0
 
 	err = rd.IterateMessages(func(m model.Message) error {
 		if m.IsSelf && m.SenderName != "" {
 			allSelfCount[m.SenderName]++
 		}
-		if m.SessionID != target.ID {
-			return nil
+		counts[m.SessionID]++
+		if fps[m.SessionID] == nil {
+			fps[m.SessionID] = map[string]struct{}{}
 		}
-		existingCount++
-		existing[fingerprintOf(m)] = struct{}{}
-		existingIDs[m.ID] = struct{}{}
+		fps[m.SessionID][fingerprintOf(m)] = struct{}{}
+		if ids[m.SessionID] == nil {
+			ids[m.SessionID] = map[string]struct{}{}
+		}
+		ids[m.SessionID][m.ID] = struct{}{}
 		if m.IsSelf && m.SenderName != "" {
 			selfCount[m.SenderName]++
 		}
@@ -100,64 +124,139 @@ func Merge(opt Options) (Result, error) {
 		return res, fmt.Errorf("无法判断哪一方是你：请在页面上填写你的昵称（与聊天里显示的昵称一致）后再导入")
 	}
 
-	incoming := make([]model.Message, 0, len(opt.Messages))
-	seen := map[string]struct{}{}
-	for _, m := range opt.Messages {
-		if m.SentAt.IsZero() {
-			res.Skipped++
-			continue
-		}
-		m.Source = manifest.Source
-		m.Account = manifest.Account
-		m.SessionID = target.ID
-		m.SenderName = strings.TrimSpace(m.SenderName)
-		if isSelfAlias(m.SenderName) {
-			m.SenderName = self
-		}
-		m.IsSelf = m.SenderName == self && m.Kind != model.KindSystem
-		if m.Kind.IsZero() {
-			m.Kind = model.KindOther
+	createdSet := map[string]*model.Session{}
+	lastSeq := map[string]int64{}
+	incoming := make([]model.Message, 0, 512)
+
+	for _, sec := range opt.Sections {
+		name := strings.TrimSpace(sec.Meta.Session)
+		if name == "" {
+			name = strings.TrimSpace(opt.SessionName)
 		}
 
-		fp := fingerprintOf(m)
-		if _, dup := existing[fp]; dup {
-			res.Skipped++
-			continue
+		target, found := resolveSession(byID, byName, opt.SessionID, name)
+		if !found {
+			if !opt.CreateMissing {
+				if name == "" {
+					name = "未命名会话"
+				}
+				res.Unmatched = append(res.Unmatched, name)
+				res.Parsed += len(sec.Messages)
+				res.Skipped += len(sec.Messages)
+				res.Sessions = append(res.Sessions, SessionResult{
+					SessionName: name, Skipped: len(sec.Messages),
+				})
+				continue
+			}
+			if name == "" {
+				name = "未命名会话"
+			}
+			s := model.Session{
+				ID:      importSessionID(manifest, name),
+				Source:  manifest.Source,
+				Account: manifest.Account,
+				Name:    name,
+				Type:    model.SessionPrivate,
+				LastAt:  sec.LastAt,
+			}
+			createdSet[s.ID] = &s
+			byID[s.ID] = s
+			byName[normalizeName(name)] = s
+			fps[s.ID] = map[string]struct{}{}
+			ids[s.ID] = map[string]struct{}{}
+			target = s
 		}
-		if _, dup := seen[fp]; dup {
-			res.Skipped++
-			continue
-		}
-		seen[fp] = struct{}{}
 
-		m.ID = importID(manifest, m)
-		if _, dup := existingIDs[m.ID]; dup {
-			res.Skipped++
-			continue
+		sr := SessionResult{
+			SessionID:   target.ID,
+			SessionName: target.Title(),
+			Created:     !found,
 		}
-		if m.Extra == nil {
-			m.Extra = map[string]string{}
+		for _, m := range sec.Messages {
+			res.Parsed++
+			if m.SentAt.IsZero() {
+				sr.Skipped++
+				continue
+			}
+			m.Source = manifest.Source
+			m.Account = manifest.Account
+			m.SessionID = target.ID
+			m.SenderName = strings.TrimSpace(m.SenderName)
+			if isSelfAlias(m.SenderName) {
+				m.SenderName = self
+			}
+			m.IsSelf = m.SenderName == self && m.Kind != model.KindSystem
+			if m.Kind.IsZero() {
+				m.Kind = model.KindOther
+			}
+
+			fp := fingerprintOf(m)
+			if _, dup := fps[target.ID][fp]; dup {
+				sr.Skipped++
+				continue
+			}
+			fps[target.ID][fp] = struct{}{}
+
+			m.ID = importID(manifest, m)
+			if _, dup := ids[target.ID][m.ID]; dup {
+				sr.Skipped++
+				continue
+			}
+			ids[target.ID][m.ID] = struct{}{}
+
+			if m.Extra == nil {
+				m.Extra = map[string]string{}
+			}
+			// import: 前缀表示「非来源数据」，与 wechat:/dingtalk: 命名空间并列。
+			m.Extra["import:origin"] = "text"
+
+			seq := m.SentAt.UnixMilli()
+			if seq <= lastSeq[target.ID] {
+				seq = lastSeq[target.ID] + 1
+			}
+			m.Seq = seq
+			lastSeq[target.ID] = seq
+
+			incoming = append(incoming, m)
+			sr.Added++
+			if sr.FirstAt.IsZero() || m.SentAt.Before(sr.FirstAt) {
+				sr.FirstAt = m.SentAt
+			}
+			if m.SentAt.After(sr.LastAt) {
+				sr.LastAt = m.SentAt
+			}
 		}
-		// import: 前缀表示「非来源数据」，与 wechat:/dingtalk: 命名空间并列。
-		m.Extra["import:origin"] = "text"
-		incoming = append(incoming, m)
+
+		sr.Total = counts[target.ID] + sr.Added
+		res.Added += sr.Added
+		res.Skipped += sr.Skipped
+		res.Sessions = append(res.Sessions, sr)
+
+		if s, ok := createdSet[target.ID]; ok {
+			s.Messages = sr.Total
+			if s.LastAt.IsZero() || sr.LastAt.After(s.LastAt) {
+				s.LastAt = sr.LastAt
+			}
+			s.LastText, s.LastKind = sectionSummary(sec.Messages)
+		}
 	}
 
 	if len(incoming) == 0 {
-		res.SessionTotal = existingCount
 		return res, nil
 	}
 
-	// 保持 seq 单调，便于后续按文件顺序阅读；真正排序仍以 sent_at 为准。
 	sort.SliceStable(incoming, func(i, j int) bool { return incoming[i].SentAt.Before(incoming[j].SentAt) })
-	var prev int64
-	for i := range incoming {
-		seq := incoming[i].SentAt.UnixMilli()
-		if seq <= prev {
-			seq = prev + 1
+
+	if len(createdSet) > 0 {
+		created := make([]model.Session, 0, len(createdSet))
+		for _, s := range createdSet {
+			created = append(created, *s)
 		}
-		incoming[i].Seq = seq
-		prev = seq
+		sort.Slice(created, func(i, j int) bool { return created[i].Name < created[j].Name })
+		if err := archive.AppendImportedSessions(opt.Dir, created); err != nil {
+			return res, err
+		}
+		res.Created = len(created)
 	}
 
 	if err := archive.AppendImports(opt.Dir, incoming); err != nil {
@@ -166,32 +265,21 @@ func Merge(opt Options) (Result, error) {
 	if err := archive.BumpImportRevision(opt.Dir); err != nil {
 		return res, err
 	}
-
-	res.Added = len(incoming)
-	res.SessionTotal = existingCount + len(incoming)
-	res.FirstAt = incoming[0].SentAt
-	res.LastAt = incoming[len(incoming)-1].SentAt
 	return res, nil
 }
 
-func pickSession(sessions []model.Session, id, name string) (model.Session, error) {
-	if id != "" {
-		for _, s := range sessions {
-			if s.ID == id {
-				return s, nil
-			}
-		}
-		return model.Session{}, fmt.Errorf("归档里找不到会话 %q，请重新选择", id)
-	}
-	want := normalizeName(name)
-	if want != "" {
-		for _, s := range sessions {
-			if normalizeName(s.Title()) == want || normalizeName(s.Name) == want {
-				return s, nil
-			}
+func resolveSession(byID, byName map[string]model.Session, sessionID, name string) (model.Session, bool) {
+	if k := normalizeName(name); k != "" {
+		if s, ok := byName[k]; ok {
+			return s, true
 		}
 	}
-	return model.Session{}, fmt.Errorf("归档里找不到会话 %q：请先导出 PC 端聊天记录，或从会话列表里选择", name)
+	if sessionID != "" {
+		if s, ok := byID[sessionID]; ok {
+			return s, true
+		}
+	}
+	return model.Session{}, false
 }
 
 func normalizeName(s string) string {
@@ -214,12 +302,39 @@ func importID(manifest archive.Manifest, m model.Message) string {
 	return "imp-" + hex.EncodeToString(sum[:8])
 }
 
+// importSessionID 为「PC 端没有的会话」生成稳定 ID。
+func importSessionID(manifest archive.Manifest, name string) string {
+	sum := md5.Sum([]byte(manifest.Source + "\x00" + manifest.Account + "\x00" + normalizeName(name)))
+	return "imp-sess-" + hex.EncodeToString(sum[:8])
+}
+
 func isSelfAlias(s string) bool {
 	switch strings.TrimSpace(s) {
 	case "我", "自己", "本人", "me":
 		return true
 	}
 	return false
+}
+
+// sectionSummary 取这一段最后一条「有正文」的消息作为会话摘要。
+func sectionSummary(msgs []model.Message) (string, model.Kind) {
+	var lastText, lastAny *model.Message
+	for i := range msgs {
+		m := &msgs[i]
+		if lastAny == nil || m.SentAt.After(lastAny.SentAt) {
+			lastAny = m
+		}
+		if strings.TrimSpace(m.Text) != "" && (lastText == nil || m.SentAt.After(lastText.SentAt)) {
+			lastText = m
+		}
+	}
+	if lastText != nil {
+		return lastText.Text, lastText.Kind
+	}
+	if lastAny != nil {
+		return lastAny.Kind.Label(), lastAny.Kind
+	}
+	return "", ""
 }
 
 func mostFrequent(counts map[string]int) string {

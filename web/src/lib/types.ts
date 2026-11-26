@@ -251,16 +251,33 @@ export interface ImportInput {
   sessionName?: string;
   /** 「我」在聊天里的昵称；留空时后端从已有消息推断 */
   self?: string;
+  /** 归档里没有的会话自动新建（全量补全） */
+  createMissing?: boolean;
   text: string;
 }
 
-export interface ImportResult {
+export interface ImportSessionResult {
   sessionId: string;
   sessionName: string;
+  added: number;
+  skipped: number;
+  total: number;
+  created: boolean;
+  firstAt?: string;
+  lastAt?: string;
+}
+
+export interface ImportResult {
+  sessions: ImportSessionResult[];
   parsed: number;
   added: number;
   skipped: number;
-  sessionTotal: number;
+  created: number;
+  unmatched?: string[];
+  // 单会话模式的兼容字段
+  sessionId?: string;
+  sessionName?: string;
+  sessionTotal?: number;
   firstAt?: string;
   lastAt?: string;
   badLines?: number[];

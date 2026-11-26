@@ -4,7 +4,7 @@
 // 设计取舍：
 //   - 走 imports/ 而不是重写 messages.jsonl：归档是导出器整份重写的产物，
 //     任何一次 PC 端重导都会覆盖，补充数据必须独立存放；
-//   - 格式面向「大模型一次性输出」：Tab 分隔、一行一条、头部固定，
+//   - 格式面向「大模型一次性输出」：Tab 分隔、一行一条、会话用 #session 分段，
 //     同时容忍 Markdown 代码块外壳与表格写法，降低复制粘贴的失败率。
 package importer
 
@@ -18,23 +18,32 @@ import (
 
 // Meta 是导入文本头部声明的元信息。
 type Meta struct {
-	Session  string // 会话名
+	Session  string // 会话名；空表示沿用请求里选中的会话
 	Self     string // 「我」在聊天里显示的昵称
 	Range    string // 导出时间范围，仅展示用
 	Platform string // dingtalk / wechat
 }
 
-// Parsed 是一次解析的结果。
-type Parsed struct {
-	Meta Meta
-	// Messages 里 Source/Account/SessionID/ID 都还没填，由 Merge 决定。
+// Section 是一段「同一个会话」的消息。
+//
+// 一段文本里可以出现多个 #session，这样手机端可以一次性导出全部会话，
+// 不必一个一个复制粘贴。
+type Section struct {
+	Meta     Meta
 	Messages []model.Message
+	FirstAt  time.Time
+	LastAt   time.Time
+}
+
+// Document 是一次解析的结果。
+type Document struct {
+	// Meta 是文件级默认值（#self / #range / #platform），会复制到每个 Section。
+	Meta     Meta
+	Sections []Section
 	// Skipped 记录无法识别的行号（从 1 开始），用于提示用户。
 	Skipped []int
 	// DataLines 是尝试解析为消息的总行数（不含头部与空行）。
 	DataLines int
-	FirstAt   time.Time
-	LastAt    time.Time
 }
 
 // timeLayouts 覆盖大模型最常见的几种时间写法。
@@ -69,8 +78,31 @@ var placeholderKinds = func() map[string]model.Kind {
 //
 // 只要解析到至少一条消息就不算失败；格式不对的行记入 Skipped，
 // 由调用方决定是提示还是拒绝。
-func Parse(text string) (Parsed, error) {
-	var out Parsed
+func Parse(text string) (Document, error) {
+	var doc Document
+	var cur *Section
+
+	flush := func() {
+		if cur == nil || len(cur.Messages) == 0 {
+			cur = nil
+			return
+		}
+		doc.Sections = append(doc.Sections, *cur)
+		cur = nil
+	}
+	add := func(m model.Message) {
+		if cur == nil {
+			// 没有 #session 时，整段归入「当前请求选中的会话」。
+			cur = &Section{Meta: doc.Meta}
+		}
+		cur.Messages = append(cur.Messages, m)
+		if cur.FirstAt.IsZero() || m.SentAt.Before(cur.FirstAt) {
+			cur.FirstAt = m.SentAt
+		}
+		if cur.LastAt.IsZero() || m.SentAt.After(cur.LastAt) {
+			cur.LastAt = m.SentAt
+		}
+	}
 
 	text = strings.TrimPrefix(text, "\ufeff")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
@@ -94,7 +126,42 @@ func Parse(text string) (Parsed, error) {
 			}
 		}
 		if strings.HasPrefix(line, "#") {
-			parseHeader(line, &out.Meta)
+			key, val := parseHeader(line)
+			switch key {
+			case "会话", "conversation":
+				key = "session"
+			case "me", "本人", "我":
+				key = "self"
+			case "时间范围":
+				key = "range"
+			case "来源":
+				key = "platform"
+			}
+			switch key {
+			case "session":
+				if cur != nil && cur.Meta.Session != "" && !sameName(cur.Meta.Session, val) {
+					flush()
+				}
+				if cur == nil {
+					cur = &Section{Meta: doc.Meta}
+				}
+				cur.Meta.Session = val
+				doc.Meta.Session = val
+			case "self", "range", "platform":
+				switch key {
+				case "self":
+					doc.Meta.Self = val
+				case "range":
+					doc.Meta.Range = val
+				case "platform":
+					doc.Meta.Platform = val
+				}
+				if cur != nil {
+					cur.Meta.Self = doc.Meta.Self
+					cur.Meta.Range = doc.Meta.Range
+					cur.Meta.Platform = doc.Meta.Platform
+				}
+			}
 			continue
 		}
 		if isColumnHeader(line) {
@@ -105,55 +172,45 @@ func Parse(text string) (Parsed, error) {
 			continue
 		}
 
-		out.DataLines++
+		doc.DataLines++
 		m, ok := parseRow(line)
 		if !ok {
-			out.Skipped = append(out.Skipped, lineNo)
+			doc.Skipped = append(doc.Skipped, lineNo)
 			continue
 		}
-		if out.FirstAt.IsZero() || m.SentAt.Before(out.FirstAt) {
-			out.FirstAt = m.SentAt
-		}
-		if out.LastAt.IsZero() || m.SentAt.After(out.LastAt) {
-			out.LastAt = m.SentAt
-		}
-		out.Messages = append(out.Messages, m)
+		add(m)
 	}
+	flush()
 
-	if len(out.Messages) == 0 {
-		return out, fmt.Errorf("没有解析到任何消息：每行需要是「时间 + Tab + 发送人 + Tab + 正文」")
+	total := 0
+	for _, s := range doc.Sections {
+		total += len(s.Messages)
 	}
-	return out, nil
+	if total == 0 {
+		return doc, fmt.Errorf("没有解析到任何消息：每行需要是「时间 + Tab + 发送人 + Tab + 正文」")
+	}
+	return doc, nil
 }
 
-func parseHeader(line string, meta *Meta) {
+// parseHeader 解析 #key value / #key\tvalue / #key: value。
+func parseHeader(line string) (key, val string) {
 	body := strings.TrimSpace(strings.TrimPrefix(line, "#"))
 	if body == "" {
-		return
+		return "", ""
 	}
-	key, val := body, ""
 	// 依次尝试 Tab、中英文冒号；都没有时按第一个空格切。
 	if i := strings.IndexAny(body, "\t:："); i >= 0 {
 		key, val = body[:i], body[i+1:]
 	} else if fields := strings.Fields(body); len(fields) >= 2 {
 		key, val = fields[0], strings.Join(fields[1:], " ")
+	} else {
+		return "", ""
 	}
-	key = strings.ToLower(strings.TrimSpace(key))
-	val = strings.TrimSpace(val)
-	if val == "" {
-		return
-	}
+	return strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(val)
+}
 
-	switch key {
-	case "session", "会话", "conversation":
-		meta.Session = val
-	case "self", "me", "本人", "我":
-		meta.Self = val
-	case "range", "时间范围":
-		meta.Range = val
-	case "platform", "来源":
-		meta.Platform = strings.ToLower(val)
-	}
+func sameName(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 // isColumnHeader 识别 `time	sender	text` 或 Markdown 表头。

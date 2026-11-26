@@ -13,7 +13,8 @@
       ├─ sessions.jsonl      # 每行一个 Session
       ├─ messages.jsonl      # 每行一个 Message，按 seq 升序
       ├─ imports/
-      │  └─ messages.jsonl   # 手机端补导的消息，重导时保留
+      │  ├─ messages.jsonl   # 手机端补导的消息，重导时保留
+      │  └─ sessions.jsonl   # PC 端从未同步过、由导入新建的会话
       └─ attachments/        # 媒体文件
          ├─ images/ab/cd.jpg # 两级 hash 分桶，避免单目录十万文件
          ├─ voices/
@@ -78,6 +79,10 @@ PC 端钉钉只能同步部分历史；手机端「千问办公」能查到更�
 由导入功能追加到 `imports/messages.jsonl`。它和来源数据分开存放，原因是导出是整份重写：
 
 - `Reader.IterateMessages` 先读 `messages.jsonl`、再读 `imports/messages.jsonl`，索引层无感知；
+- `Reader.Sessions` 合并 `sessions.jsonl` 与 `imports/sessions.jsonl`：同名会话以来源数据为准，
+  避免 PC 端后来同步到同一会话时出现两条同名会话；
+- 来源里出现同名会话后，`Reader.IterateMessages` 会把补充消息的 `sessionId` 改挂到来源会话 ID，
+  旧导入消息不会变成孤儿；
 - `Writer.Commit` 替换目录时把 `imports/` 原样带到新目录（硬链接，几乎不占空间），
   **PC 端重新导出不会丢补充数据**；
 - 导入成功后 `manifest.extra["import:rev"]` 递增。索引的增量指纹包含该字段，
