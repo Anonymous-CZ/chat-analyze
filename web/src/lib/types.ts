@@ -91,6 +91,8 @@ export interface Session {
   lastKind?: string;
   messages: number;
   members?: Member[];
+  /** 融合视图下这条会话来自哪些来源（wechat / dingtalk） */
+  sources?: string[];
 }
 
 export interface Hit {

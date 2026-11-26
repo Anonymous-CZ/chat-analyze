@@ -69,9 +69,11 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		DisplayName: acc.DisplayName,
 		AppVersion:  acc.Version,
 		ToolVersion: toolVersion,
-		ExportedAt:  time.Now(),
-		Full:        o.Full || !o.Incremental,
-		Extra:       map[string]string{"wechat:kind": map[bool]string{true: "v4", false: "v3"}[isV4]},
+		// selfUid 落盘后，索引读取时可以复核 isSelf；判定规则出错也不用重新导出。
+		SelfUID:    rd.Self().ID,
+		ExportedAt: time.Now(),
+		Full:       o.Full || !o.Incremental,
+		Extra:      map[string]string{"wechat:kind": map[bool]string{true: "v4", false: "v3"}[isV4]},
 	}
 
 	target := filepath.Join(dst, "wechat", safeName(acc.ID))

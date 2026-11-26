@@ -196,6 +196,62 @@ func TestSyncIncludesImportedMessages(t *testing.T) {
 	}
 }
 
+func TestSyncDerivesWeChatSelfUID(t *testing.T) {
+	root := t.TempDir()
+	account := "wxid_demo_95d8"
+	target := filepath.Join(root, "wechat", account)
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)
+
+	w, err := archive.NewWriter(target, archive.Manifest{
+		Source: "wechat", Account: account, Full: true,
+		// 模拟旧归档：没有 selfUid，消息里的 isSelf 全是 false。
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteSession(model.Session{ID: "peer", Name: "peer"}); err != nil {
+		t.Fatal(err)
+	}
+	msgs := []model.Message{
+		{ID: "mine", SessionID: "peer", Seq: 1, SentAt: at, SenderID: "wxid_demo",
+			SenderName: "陈增", Kind: model.KindText, Text: "我发的"},
+		{ID: "peer", SessionID: "peer", Seq: 2, SentAt: at.Add(time.Minute), SenderID: "wxid_peer",
+			SenderName: "对方", Kind: model.KindText, Text: "对方发的"},
+	}
+	for _, m := range msgs {
+		if err := w.WriteMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := Open(filepath.Join(root, "index", "test.fts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	if _, err := idx.Sync(root); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := idx.Messages(Filter{Source: "wechat", Account: account}, "peer", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, m := range list {
+		got[m.ID] = m.IsSelf
+	}
+	if !got["mine"] {
+		t.Fatal("微信 4.x 的本人消息未按账号目录名推断出的 selfUid 修正")
+	}
+	if got["peer"] {
+		t.Fatal("对方消息被误判成本人")
+	}
+}
+
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

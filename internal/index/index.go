@@ -268,7 +268,23 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	if err != nil {
 		return 0, 0, err
 	}
+	// 群成员/私聊备注优先的展示名：旧归档里的 senderName 可能只有昵称，
+	// 索引时用会话成员表补一层，避免必须重新导出才能看到备注名。
+	memberNames := map[string]string{}
+	sessionTitles := map[string]string{}
 	for _, s := range list {
+		for _, mem := range s.Members {
+			name := mem.Remark
+			if name == "" {
+				name = mem.Name
+			}
+			if name != "" {
+				memberNames[mem.ID] = name
+			}
+		}
+		if t := s.Title(); t != "" {
+			sessionTitles[s.ID] = t
+		}
 		if _, err = sessStmt.Exec(manifest.Source, manifest.Account, s.ID, s.Name, s.Remark,
 			string(s.Type), s.Avatar, s.MemberCount, millis(s.LastAt), s.LastText,
 			string(s.LastKind), s.Messages); err != nil {
@@ -296,10 +312,15 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	// 旧版本把钉钉的 creatorType 当成「是否本人」，整库方向都是反的，
 	// 有了本人 ID 就能在读索引时纠正，不必让用户重新导出。
 	selfUID := manifest.SelfUID
-	if selfUID == "" && manifest.Source == "dingtalk" {
-		// 旧归档没有 selfUid：钉钉账号目录名形如 <uid>_v2，可以兜底推断。
-		// 推断错也只会让方向跟以前一样（本来就全反），不会更差。
-		selfUID = leadingDigits(manifest.Account, 9, 10)
+	if selfUID == "" {
+		// 旧归档没有 selfUid：从账号目录名兜底推断。
+		// 钉钉目录形如 <uid>_v2；微信 4.x 形如 wxid_xxx_95d8（去掉 4 位后缀）。
+		switch manifest.Source {
+		case "dingtalk":
+			selfUID = leadingDigits(manifest.Account, 9, 10)
+		case "wechat":
+			selfUID = wechatSelfUID(manifest.Account)
+		}
 	}
 
 	counts := map[string]int{}
@@ -315,6 +336,16 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	err = rd.IterateMessages(func(m model.Message) error {
 		if selfUID != "" && m.SenderID != "" {
 			m.IsSelf = m.SenderID == selfUID
+		}
+		// 展示名优先用备注：群成员表 > 私聊对象标题。
+		if !m.IsSelf && m.SenderID != "" {
+			if name := memberNames[m.SenderID]; name != "" {
+				m.SenderName = name
+			} else if m.SenderID == m.SessionID {
+				if name := sessionTitles[m.SessionID]; name != "" {
+					m.SenderName = name
+				}
+			}
 		}
 		attachJSON, _ := json.Marshal(m.Attachments)
 		extraJSON, _ := json.Marshal(m.Extra)
@@ -380,6 +411,20 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		return sessions, messages, err
 	}
 	return sessions, messages, nil
+}
+
+// wechatSelfUID 从账号目录名还原真实 wxid。
+//
+// 4.x 的目录名是 wxid_xxx_95d8，消息里的 Name2Id.user_name 是 wxid_xxx；
+// 3.x 的目录名通常就是 wxid_xxx，原样返回。非 wxid 账号不做推断。
+func wechatSelfUID(account string) string {
+	if !strings.HasPrefix(strings.ToLower(account), "wxid_") {
+		return ""
+	}
+	if i := strings.LastIndex(account, "_"); i > 0 && len(account)-i-1 == 4 {
+		return account[:i]
+	}
+	return account
 }
 
 // leadingDigits 取字符串开头的连续数字，长度需落在 [min,max] 内。

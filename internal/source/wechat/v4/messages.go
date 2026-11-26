@@ -104,6 +104,11 @@ func (r *Reader) wrapMessage(table, talker string, isGroup bool, rr rawRow) mode
 	if isSelf {
 		sender = r.self
 	}
+	// 展示名与微信一致：备注优先，其次昵称。群聊里也能看到「施睿华」而不是「雾凇来信」。
+	display := sender.Name
+	if sender.Remark != "" {
+		display = sender.Remark
+	}
 
 	m := model.Message{
 		ID:         fmt.Sprintf("%s-%d", table, rr.localID),
@@ -113,11 +118,14 @@ func (r *Reader) wrapMessage(table, talker string, isGroup bool, rr rawRow) mode
 		Seq:        rr.sortSeq,
 		SentAt:     unixTime(rr.createAt),
 		SenderID:   senderID,
-		SenderName: sender.Name,
+		SenderName: display,
 		IsSelf:     isSelf,
 		Kind:       kindOf(mainType, subType),
 		Text:       content,
 		Extra:      map[string]string{"wechat:localType": strconv.Itoa(mainType)},
+	}
+	if sender.Remark != "" && sender.Name != "" && sender.Name != sender.Remark {
+		m.Extra["wechat:nick"] = sender.Name
 	}
 
 	parseContent(&m, rr.packed, r)

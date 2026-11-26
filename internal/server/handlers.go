@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -140,6 +142,18 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	if err != nil || st.IsDir() {
 		writeError(w, http.StatusNotFound, "文件不存在")
 		return
+	}
+
+	// 旧归档里可能存在修复前导出的微信 wxgf 明文，浏览器无法直接显示。
+	// 按需转成 JPEG 并缓存，不必等待用户重新导出整个账号。
+	if strings.EqualFold(filepath.Ext(full), ".wxgf") {
+		if jpg, cerr := s.svc.Media().WxgfJPEG(full); cerr == nil {
+			name := strings.TrimSuffix(filepath.Base(full), filepath.Ext(full)) + ".jpg"
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Cache-Control", "private, max-age=86400")
+			http.ServeContent(w, r, name, st.ModTime(), bytes.NewReader(jpg))
+			return
+		}
 	}
 
 	w.Header().Set("Cache-Control", "private, max-age=86400")

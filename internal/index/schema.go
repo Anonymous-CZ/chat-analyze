@@ -1,7 +1,9 @@
 package index
 
 // SchemaVersion 是索引结构版本。结构变更时 +1，打开旧索引会自动重建。
-const SchemaVersion = 1
+//
+// 2: 微信 4.x 旧归档没有 selfUid，重建时从账号目录名推断并修正 isSelf。
+const SchemaVersion = 2
 
 // schema 是全部建表语句。
 //

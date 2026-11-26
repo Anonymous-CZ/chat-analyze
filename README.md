@@ -53,6 +53,7 @@ version                           打印版本与构建时间
 
 - **概览**：消息总数、会话数、时间跨度、索引体积；近 12 个月消息量、类型分布、活跃会话。
 - **会话**：左侧会话列表 + 中间消息流；图片、语音（MP3）、视频、文件、表情就地预览。
+  「全部」视图会在会话和消息上标注 **微信 / 钉钉** 来源；群消息发送人优先显示备注名。
 - **表情**：把聊天里出现过的表情收集起来（按内容 md5 去重），用视觉模型批量打语义标签
   （`情绪-无奈` / `用途-嘲讽` 这类），人工核对后沉淀；支持按「引用次数」筛选
   （高引用=真表情，仅 1 次=多半是误收的照片），AI 打标只处理当前筛选结果，
@@ -140,12 +141,14 @@ web               React 19 + TS + Tailwind + Vite
 | Node | 18+ | 仅构建前端时需要 |
 | 前端 | React 19.0 / TypeScript 5.6 / Vite 5.4 / Tailwind 3.4.17 / TanStack Query 5.62 | 数据层用 TanStack Query，路由是 40 行自研 hash 路由 |
 | 归档 schema | `schemaVersion = 1` | 只允许新增 `omitempty` 字段；版本不匹配直接报错，不静默降级 |
-| 产物 | 单文件 `chat-analyze.exe`，约 11.1 MB | 前端经 `go:embed` 打进二进制，无 WebView2 依赖 |
+| 产物 | 单文件 `chat-analyze.exe`，约 19 MB | 前端与精简版 ffmpeg 经 `go:embed` 打进二进制；无需额外安装 ffmpeg |
 | 运行平台 | Windows（目前唯一） | DPAPI 与进程内存取密钥都是 Windows 专用；模块边界已与平台解耦 |
 
 ## 构建
 
 需要 Go 1.21+、gcc（`go-sqlite3` / `go-silk` / `go-lame` 是 cgo）、Node 18+。
+**不需要自行安装 ffmpeg**：wxgf(HEVC) 转码用的精简版已经内置在 `internal/media/ffmpegbin`，
+首次运行会释放到 `%LOCALAPPDATA%\chat-analyze\bin`。
 
 ```powershell
 # 一键：构建前端 + 单文件 exe
@@ -206,7 +209,7 @@ go test -tags sqlite_fts5 ./internal/...
 | 来源 | 支持 | 说明 |
 | --- | --- | --- |
 | 微信 3.x | 发现、密钥（DLL 扫描 / 内存扫描 / 缓存）、解密、文本/图片/视频/文件/语音 | 部分富媒体按占位符展示 |
-| 微信 4.x | 发现、Config.Cipher 密钥、多库解密、zstd 正文、图片 V2 解密、wxgf→JPEG | 语音消息暂只保留占位符 |
+| 微信 4.x | 发现、Config.Cipher 密钥、多库解密、zstd 正文、图片 V2 解密、wxgf→JPEG（内置 ffmpeg） | 语音消息暂只保留占位符 |
 | 钉钉 V2 / V3 | 目录与 UID 探测、PBKDF2 密钥推导、AES 页解密（含 WAL 校验和重建）、会话与消息 | 附件以本地缓存路径为准，未缓存的不导出 |
 
 其他能力：
@@ -233,6 +236,8 @@ go test -tags sqlite_fts5 ./internal/...
 - 手机端补全只导入纯文本：没有媒体文件、原始消息 ID 与引用关系；
   同一秒内发送人、正文完全相同的两条消息会被当成重复。
 - 全量补全新建的会话默认按单聊展示（手机端导出不含群成员信息）。
+- 修复前导出的微信 `.wxgf` 原图不会自动重写：`/media` 读取时会按需转成 JPEG 并缓存；
+  重新导出该账号后会直接落成 `.jpg`，归档更干净。
 
 ## 隐私与免责
 

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { formatCount, formatTime } from "../lib/format";
+import { formatCount, formatTime, sourceLabel } from "../lib/format";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { Session } from "../lib/types";
@@ -92,6 +92,12 @@ function SessionItem({
 }) {
   const title = session.remark || session.name || session.id;
   const summary = session.lastText || (session.lastKind ? `[${session.lastKind}]` : "暂无消息");
+  // 融合会话用 sources 标明来源；单来源会话也能明确显示「微信 / 钉钉」。
+  const srcs = session.sources?.length
+    ? session.sources
+    : session.source && session.source !== "mix"
+      ? [session.source]
+      : [];
 
   return (
     <li>
@@ -124,14 +130,21 @@ function SessionItem({
             </span>
           </span>
           <span className="flex items-center gap-1.5">
-            {session.source !== "mix" && session.source !== "" ? (
+            {srcs.map((s) => (
               <span
+                key={s}
                 className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  session.source === "dingtalk" ? "bg-info" : "bg-success",
+                  "shrink-0 rounded-sm px-1 text-[10px] leading-4",
+                  s === "dingtalk"
+                    ? "bg-info/12 text-info"
+                    : s === "wechat"
+                      ? "bg-success/12 text-success"
+                      : "bg-elevated text-tertiary",
                 )}
-              />
-            ) : null}
+              >
+                {sourceLabel(s)}
+              </span>
+            ))}
             <span className="truncate text-small text-secondary">{summary}</span>
           </span>
         </span>

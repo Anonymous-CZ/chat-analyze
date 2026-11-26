@@ -36,6 +36,7 @@ type Reader struct {
 
 	userMu    sync.RWMutex
 	userCache map[string]model.Member
+	userMiss  map[string]bool
 
 	// 附件目录列表缓存：同一月份目录会被大量消息命中，重复 ReadDir 是主要瓶颈。
 	attachMu    sync.RWMutex
@@ -64,6 +65,7 @@ func OpenData(root, dbStorage string) (*Reader, error) {
 		dbStorage:   dbStorage,
 		account:     filepath.Base(filepath.Clean(root)),
 		userCache:   map[string]model.Member{},
+		userMiss:    map[string]bool{},
 		attachCache: map[string][]string{},
 	}
 
@@ -135,28 +137,70 @@ func (r *Reader) Account() string { return r.account }
 func (r *Reader) Self() model.Member { return r.self }
 
 func (r *Reader) resolveSelf() model.Member {
-	// 4.x 账号目录形如 wxid_xxx_95d8，真实 wxid 需去掉尾部 4 位后缀。
-	if m := r.userInfo(r.account); m.Name != "" {
-		return m
+	// 4.x 账号目录形如 wxid_xxx_95d8，messages 里 Name2Id.user_name 存的是
+	// 去掉后缀的真实 wxid。这里必须先按真实 wxid 查联系人，再退到目录名。
+	//
+	// 不能拿 userInfo 的返回值来判断「联系人是否存在」：userInfo 查不到时
+	// 会把 userName 兜底成 Name，永远非空，会导致 self.ID 带着 _95d8 后缀，
+	// 于是一条消息都匹配不上（所有气泡都跑到左边）。
+	var ids []string
+	if real, ok := realWxID(r.account); ok {
+		ids = append(ids, real)
 	}
-	name := r.account
-	if i := strings.LastIndex(name, "_"); i > 0 && len(name)-i-1 == 4 {
-		if m := r.userInfo(name[:i]); m.Name != "" {
+	if len(ids) == 0 {
+		ids = append(ids, r.account)
+	}
+
+	for _, id := range ids {
+		if m, ok := r.contactInfo(id); ok {
+			m.ID = id
+			m.IsSelf = true
 			return m
 		}
 	}
-	return model.Member{ID: r.account, Name: r.account, IsSelf: true}
+
+	id := r.account
+	if real, ok := realWxID(r.account); ok {
+		id = real
+	}
+	return model.Member{ID: id, Name: r.account, IsSelf: true}
+}
+
+// realWxID 从 4.x 账号目录名（wxid_xxx_95d8）还原真实 wxid。
+func realWxID(account string) (string, bool) {
+	if !strings.HasPrefix(strings.ToLower(account), "wxid_") {
+		return "", false
+	}
+	if i := strings.LastIndex(account, "_"); i > 0 && len(account)-i-1 == 4 {
+		return account[:i], true
+	}
+	return "", false
 }
 
 // userInfo 从 contact 表读取一个人；不存在时返回仅含 ID 的最小记录。
 func (r *Reader) userInfo(userName string) model.Member {
+	if m, ok := r.contactInfo(userName); ok {
+		return m
+	}
 	if userName == "" {
 		return model.Member{}
+	}
+	return model.Member{ID: userName, Name: userName}
+}
+
+// contactInfo 只在 contact 表确实有这一行时才返回 ok=true。
+func (r *Reader) contactInfo(userName string) (model.Member, bool) {
+	if userName == "" {
+		return model.Member{}, false
 	}
 	r.userMu.RLock()
 	if m, ok := r.userCache[userName]; ok {
 		r.userMu.RUnlock()
-		return m
+		return m, true
+	}
+	if r.userMiss[userName] {
+		r.userMu.RUnlock()
+		return model.Member{}, false
 	}
 	r.userMu.RUnlock()
 
@@ -167,29 +211,32 @@ func (r *Reader) userInfo(userName string) model.Member {
 		        ifnull(small_head_url,''), ifnull(big_head_url,'')
 		 from contact where username=? limit 1;`, userName).
 		Scan(&alias, &remark, &nick, &small, &big)
-	if err == nil {
-		m.Name = nick
-		m.Remark = remark
-		if m.Name == "" {
-			m.Name = alias
-		}
-		if m.Name == "" {
-			m.Name = userName
-		}
-		// 头像：优先本地导出文件，其次 CDN 地址（前端可显示，离线时降级为字母头像）
-		if big != "" {
-			m.Avatar = big
-		} else {
-			m.Avatar = small
-		}
-	} else {
+	if err != nil {
+		// 群成员退群后 contact 里没有记录：缓存未命中，避免每条消息都查一次。
+		r.userMu.Lock()
+		r.userMiss[userName] = true
+		r.userMu.Unlock()
+		return model.Member{}, false
+	}
+	m.Name = nick
+	m.Remark = remark
+	if m.Name == "" {
+		m.Name = alias
+	}
+	if m.Name == "" {
 		m.Name = userName
+	}
+	// 头像：优先本地导出文件，其次 CDN 地址（前端可显示，离线时降级为字母头像）
+	if big != "" {
+		m.Avatar = big
+	} else {
+		m.Avatar = small
 	}
 
 	r.userMu.Lock()
 	r.userCache[userName] = m
 	r.userMu.Unlock()
-	return m
+	return m, true
 }
 
 // Sessions 返回全部会话（按最后消息时间倒序）。

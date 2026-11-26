@@ -40,7 +40,7 @@ internal/media  ◄──── internal/server ────► web/ (React SPA)
 | `internal/source` | 适配器接口 + 注册表 | 被其他包反向 import |
 | `internal/source/wechat` | 进程发现、密钥链、SQLCipher 解密、v3/v4 读取 | 写 HTTP、碰前端 |
 | `internal/source/dingtalk` | 数据目录探测、PBKDF2 密钥推导、解密、解析 | 保留 Python 运行时 |
-| `internal/media` | dat/wxgf/silk 转码、ffmpeg 探测、Range 服务 | 直接读来源数据库 |
+| `internal/media` | dat/wxgf(HEVC)/silk 转码、内置 ffmpeg 释放与探测、Range 服务 | 直接读来源数据库 |
 | `internal/importer` | 外部文本（手机端 AI 导出）解析、去重、写入 `imports/` | 直接改写 `messages.jsonl` |
 | `internal/index` | FTS5 建表、增量同步、检索、统计、融合视图 | import `internal/source/*` |
 | `internal/ai` | Provider 抽象、上下文预算、SSE、工具循环 | 直连数据库，只走 index 查询接口 |

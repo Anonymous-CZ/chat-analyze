@@ -77,6 +77,20 @@ export function pad(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
+// sourceLabel 把来源标识转成界面文案，避免各组件各写一份。
+export function sourceLabel(source?: string): string {
+  switch (source) {
+    case "wechat":
+      return "微信";
+    case "dingtalk":
+      return "钉钉";
+    case "mix":
+      return "融合";
+    default:
+      return source || "未知";
+  }
+}
+
 // highlight 把命中关键词包成 <mark>，用于检索结果。
 // 关键词按空白拆分，逐段匹配，避免整串匹配失败。
 export function highlight(text: string, keyword: string): Array<{ text: string; hit: boolean }> {

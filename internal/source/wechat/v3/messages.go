@@ -107,6 +107,11 @@ func (r *Reader) wrapMessage(talker string, localID, serverID int64, msgType, su
 	if senderID == r.self.ID {
 		info = r.self
 	}
+	// 展示名与微信一致：备注优先，其次昵称。
+	display := info.Name
+	if info.Remark != "" {
+		display = info.Remark
+	}
 
 	m := model.Message{
 		ID:         fmt.Sprintf("msg3-%d-%d", localID, serverID),
@@ -116,11 +121,14 @@ func (r *Reader) wrapMessage(talker string, localID, serverID int64, msgType, su
 		Seq:        seq,
 		SentAt:     unixTime(createAt),
 		SenderID:   senderID,
-		SenderName: info.Name,
+		SenderName: display,
 		IsSelf:     isSender == 1,
 		Kind:       wxmsg.KindOf(msgType, subType),
 		Text:       content,
 		Extra:      map[string]string{"wechat:type": fmt.Sprint(msgType)},
+	}
+	if info.Remark != "" && info.Name != "" && info.Name != info.Remark {
+		m.Extra["wechat:nick"] = info.Name
 	}
 	if serverID > 0 {
 		m.Extra["wechat:svrId"] = fmt.Sprint(serverID)

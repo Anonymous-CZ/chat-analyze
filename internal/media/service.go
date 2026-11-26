@@ -75,7 +75,12 @@ func (s *Service) storeImage(sink Sink, srcPath, kind string, size int64) (model
 
 	out, ext := data, ""
 	switch {
-	case IsDatV2(data) && s.ImageKey.OK:
+	case IsDatV2(data):
+		if !s.ImageKey.OK {
+			s.Failed++
+			return s.writeRaw(sink, srcPath, data, kind, "dat", size,
+				errors.New("缺少微信 4.x 图片解密密钥"))
+		}
 		plain, derr := DecryptDatV2(data, s.ImageKey.AES, s.ImageKey.XOR)
 		if derr != nil {
 			s.Failed++
@@ -83,12 +88,8 @@ func (s *Service) storeImage(sink Sink, srcPath, kind string, size int64) (model
 		}
 		out, ext = plain, DetectExt(plain)
 	case IsWxgf(data):
-		jpg, jerr := s.FF.WxgfToJPEG(data)
-		if jerr != nil {
-			s.Failed++
-			return s.writeRaw(sink, srcPath, data, kind, "wxgf", size, jerr)
-		}
-		out, ext = jpg, ".jpg"
+		// 明文 wxgf，交给下面的统一转码。
+		out, ext = data, ".wxgf"
 	case strings.EqualFold(filepath.Ext(srcPath), ".dat"):
 		plain, dext, derr := DecryptXorDat(data)
 		if derr != nil {
@@ -96,6 +97,17 @@ func (s *Service) storeImage(sink Sink, srcPath, kind string, size int64) (model
 			return s.writeRaw(sink, srcPath, data, kind, "dat", size, derr)
 		}
 		out, ext = plain, dext
+	}
+
+	// 关键：4.x 的 V2 解密结果经常就是 wxgf，必须在解密之后再判断并转码，
+	// 只看原始密文的文件头会漏掉这一整批（表现为归档里全是 .wxgf 打不开）。
+	if IsWxgf(out) {
+		jpg, jerr := s.FF.WxgfToJPEG(out)
+		if jerr != nil {
+			s.Failed++
+			return s.writeRaw(sink, srcPath, out, kind, "wxgf", size, jerr)
+		}
+		out, ext = jpg, ".jpg"
 	}
 	if ext == "" {
 		ext = DetectExt(out)

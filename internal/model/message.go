@@ -93,6 +93,9 @@ type Session struct {
 	Messages    int       `json:"messages"`
 
 	Members []Member `json:"members,omitempty"`
+	// Sources 仅融合视图使用：这条会话来自哪些软件（wechat / dingtalk）。
+	// 不写入归档、不进索引，只用于前端在「全部」视图里显示来源标签。
+	Sources []string `json:"sources,omitempty"`
 }
 
 // Title 返回展示标题：有备注用备注，否则用会话名。

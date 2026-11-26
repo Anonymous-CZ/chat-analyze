@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileText, MapPin, Phone, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, mediaURL } from "../lib/api";
-import { dayKey, formatClock, formatDay, formatSize } from "../lib/format";
+import { dayKey, formatClock, formatDay, formatSize, sourceLabel } from "../lib/format";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { Attachment, Message } from "../lib/types";
@@ -25,6 +25,12 @@ export function MessageStream() {
   });
 
   const groups = useMemo(() => groupByDay(q.data?.messages ?? []), [q.data]);
+  // 融合视图里 current.source 是 mix，来源要看 sources 或消息自身的 source。
+  const srcs = current?.sources?.length
+    ? current.sources
+    : current?.source && current.source !== "mix"
+      ? [current.source]
+      : [];
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -45,6 +51,17 @@ export function MessageStream() {
     <section className="flex h-[calc(100vh-48px)] min-w-[480px] flex-1 flex-col bg-base">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-5">
         <h1 className="text-title text-primary">{current.remark || current.name}</h1>
+        {srcs.map((s) => (
+          <span
+            key={s}
+            className={cn(
+              "rounded-sm px-1.5 py-0.5 text-micro",
+              s === "dingtalk" ? "bg-info/12 text-info" : "bg-success/12 text-success",
+            )}
+          >
+            {sourceLabel(s)}
+          </span>
+        ))}
         {current.type === "group" ? (
           <Badge tone="info">{current.memberCount ?? 0} 人</Badge>
         ) : null}
@@ -76,7 +93,12 @@ export function MessageStream() {
                 </span>
               </div>
               {g.items.map((m, i) => (
-                <Bubble key={m.id} msg={m} prev={g.items[i - 1]} />
+                <Bubble
+                  key={m.id}
+                  msg={m}
+                  prev={g.items[i - 1]}
+                  showSource={current.source === "mix"}
+                />
               ))}
             </div>
           ))
@@ -107,15 +129,39 @@ function groupByDay(list: Message[]): DayGroup[] {
   return out;
 }
 
-function Bubble({ msg, prev }: { msg: Message; prev?: Message }) {
+function Bubble({
+  msg,
+  prev,
+  showSource,
+}: {
+  msg: Message;
+  prev?: Message;
+  showSource: boolean;
+}) {
   const self = Boolean(msg.isSelf);
-  const sameSender = prev && prev.senderId === msg.senderId && prev.isSelf === msg.isSelf;
+  const sameSender =
+    prev &&
+    prev.senderId === msg.senderId &&
+    prev.isSelf === msg.isSelf &&
+    prev.source === msg.source;
   const showMeta = !sameSender;
 
   return (
     <div className={cn("flex flex-col", self ? "items-end" : "items-start", showMeta ? "mt-5" : "mt-2")}>
       {showMeta ? (
         <div className="mb-1 flex items-center gap-2 px-1 text-micro text-tertiary">
+          {showSource ? (
+            <span
+              className={cn(
+                "rounded-sm px-1 text-[10px] leading-4",
+                msg.source === "dingtalk"
+                  ? "bg-info/12 text-info"
+                  : "bg-success/12 text-success",
+              )}
+            >
+              {sourceLabel(msg.source)}
+            </span>
+          ) : null}
           <span>{self ? "我" : msg.senderName || msg.senderId}</span>
           {/* 只显示时分：日期已由上方分组贴片给出，重复日期反而看不清间隔 */}
           <span className="tnum">{formatClock(msg.sentAt)}</span>

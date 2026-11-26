@@ -48,19 +48,26 @@ func (f *FFmpeg) Path() string { return f.path }
 func (f *FFmpeg) Available() bool { return f.path != "" }
 
 func locateFFmpeg(configured string) string {
+	// 1. 显式配置
 	if p := strings.TrimSpace(configured); p != "" {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p
 		}
 	}
+	// 2. 内置精简版：优先于 PATH，避免用户机器上缺 hevc 的 ffmpeg 抢先命中。
+	if p, err := ensureManagedFFmpeg(); err == nil {
+		return p
+	}
 	name := "ffmpeg"
 	if runtime.GOOS == "windows" {
 		name = "ffmpeg.exe"
 	}
+	// 3. 程序同级目录（方便用户替换版本）
 	if exe, err := os.Executable(); err == nil {
 		candidates := []string{
 			filepath.Join(filepath.Dir(exe), name),
 			filepath.Join(filepath.Dir(exe), "bin", name),
+			filepath.Join(filepath.Dir(exe), "ffmpeg", "bin", name),
 		}
 		for _, c := range candidates {
 			if st, err := os.Stat(c); err == nil && !st.IsDir() {
@@ -68,8 +75,27 @@ func locateFFmpeg(configured string) string {
 			}
 		}
 	}
+	// 4. 环境变量
+	if p := strings.TrimSpace(os.Getenv("FFMPEG_PATH")); p != "" {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	// 5. PATH
 	if p, err := exec.LookPath(name); err == nil {
 		return p
+	}
+	// 6. 常见安装位置
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, c := range []string{
+			filepath.Join(home, "scoop", "shims", name),
+			filepath.Join(home, "ffmpeg", "bin", name),
+			filepath.Join(home, ".local", "bin", name),
+		} {
+			if st, err := os.Stat(c); err == nil && !st.IsDir() {
+				return c
+			}
+		}
 	}
 	return ""
 }
@@ -144,28 +170,96 @@ func (f *FFmpeg) hevcToJPEG(chunk []byte) ([]byte, error) {
 	f.sem <- struct{}{}
 	defer func() { <-f.sem }()
 
+	// 优先 pipe；个别精简构建裁掉了 pipe/fd 协议，退化为临时文件。
+	if jpg, err := f.encodeHEVCPipe(chunk); err == nil {
+		return jpg, nil
+	}
+	return f.encodeHEVCTempFile(chunk)
+}
+
+func (f *FFmpeg) encodeHEVCPipe(chunk []byte) ([]byte, error) {
 	args := []string{
 		"-hide_banner", "-loglevel", "error",
-		"-f", "hevc", "-i", "pipe:0",
-		"-vframes", "1", "-f", "mjpeg", "-q:v", "3",
-		"pipe:1",
+		"-threads", "2",
+		"-i", "-",
+		"-vframes", "1",
+		"-c:v", "mjpeg", "-q:v", "3",
+		"-f", "image2", "-",
 	}
 	cmd := exec.Command(f.path, args...)
+	applyHiddenProcess(cmd)
 	cmd.Stdin = bytes.NewReader(chunk)
 	var out, errBuf bytes.Buffer
-	cmd.Stdout = &out
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errBuf.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return nil, fmt.Errorf("pipe 模式失败: %s", msg)
+	}
+	if !looksLikeJPEG(out.Bytes()) {
+		return nil, errors.New("ffmpeg 输出不是有效 JPEG")
+	}
+	return out.Bytes(), nil
+}
+
+func (f *FFmpeg) encodeHEVCTempFile(chunk []byte) ([]byte, error) {
+	in, err := os.CreateTemp("", "chat-analyze-wxgf-*.hevc")
+	if err != nil {
+		return nil, err
+	}
+	inName := in.Name()
+	if _, err := in.Write(chunk); err != nil {
+		_ = in.Close()
+		_ = os.Remove(inName)
+		return nil, err
+	}
+	if err := in.Close(); err != nil {
+		_ = os.Remove(inName)
+		return nil, err
+	}
+	defer os.Remove(inName)
+
+	outName := inName + ".jpg"
+	defer os.Remove(outName)
+
+	cmd := exec.Command(f.path,
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-threads", "2",
+		"-i", inName,
+		"-vframes", "1",
+		"-c:v", "mjpeg", "-q:v", "3",
+		"-f", "image2", outName,
+	)
+	applyHiddenProcess(cmd)
+	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(errBuf.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, fmt.Errorf("ffmpeg 转换 wxgf 失败: %s", msg)
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return nil, fmt.Errorf("临时文件模式失败: %s", msg)
 	}
-	if out.Len() == 0 {
-		return nil, errors.New("ffmpeg 输出为空")
+	out, err := os.ReadFile(outName)
+	if err != nil {
+		return nil, err
 	}
-	return out.Bytes(), nil
+	if !looksLikeJPEG(out) {
+		return nil, errors.New("ffmpeg 输出不是有效 JPEG")
+	}
+	return out, nil
+}
+
+func looksLikeJPEG(b []byte) bool {
+	return len(b) >= 4 && b[0] == 0xFF && b[1] == 0xD8 && b[len(b)-2] == 0xFF && b[len(b)-1] == 0xD9
 }
 
 // VideoThumb 从视频文件抽取一帧作为封面。
@@ -182,6 +276,7 @@ func (f *FFmpeg) VideoThumb(videoPath string) ([]byte, error) {
 		"-vframes", "1", "-vf", "scale=480:-2",
 		"-f", "mjpeg", "-q:v", "5", "pipe:1",
 	)
+	applyHiddenProcess(cmd)
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
@@ -202,7 +297,7 @@ type Status struct {
 func (f *FFmpeg) Status() Status {
 	s := Status{Path: f.path, Available: f.Available()}
 	if !s.Available {
-		s.Hint = "把 ffmpeg.exe 放到程序同级目录，或安装到 PATH；缺失时 wxgf 原图与视频封面会降级为保留原始文件"
+		s.Hint = "内置 ffmpeg 释放失败时，可把 ffmpeg.exe 放到程序同级目录或安装到 PATH；缺失时 wxgf 原图会降级为保留原始文件"
 	}
 	return s
 }

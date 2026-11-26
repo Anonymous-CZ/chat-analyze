@@ -5,6 +5,8 @@
 !/build/README.md
 *.exe
 *.test
+# 内置精简版 ffmpeg（wxgf/HEVC 转码必需，随源码一起分发）
+!/internal/media/ffmpegbin/ffmpeg.exe
 
 # 前端
 /web/node_modules/

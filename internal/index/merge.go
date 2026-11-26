@@ -57,31 +57,20 @@ func MergeSessions(list []model.Session) []model.Session {
 	out := make([]model.Session, 0, len(order))
 	for _, key := range order {
 		b := buckets[key]
-		// 名称后标注来源，让用户知道这条融合会话包含哪几个软件的数据。
-		if len(b.srcs) > 1 {
-			b.merged.Remark = mergeTags(b.srcs)
-		}
+		// 来源用独立字段表达，不能写进 Remark：Remark 是备注名，
+		// 写进去会把会话标题改成「微信 · 钉钉」，也会覆盖真实的备注。
+		b.merged.Sources = sortedSources(b.srcs)
 		out = append(out, b.merged)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastAt.After(out[j].LastAt) })
 	return out
 }
 
-func mergeTags(srcs map[string]bool) string {
-	tags := make([]string, 0, len(srcs))
-	if srcs["wechat"] {
-		tags = append(tags, "微信")
+func sortedSources(srcs map[string]bool) []string {
+	out := make([]string, 0, len(srcs))
+	for s := range srcs {
+		out = append(out, s)
 	}
-	if srcs["dingtalk"] {
-		tags = append(tags, "钉钉")
-	}
-	sort.Strings(tags)
-	out := ""
-	for i, t := range tags {
-		if i > 0 {
-			out += " · "
-		}
-		out += t
-	}
+	sort.Strings(out)
 	return out
 }
