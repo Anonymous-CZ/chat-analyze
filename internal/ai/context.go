@@ -27,6 +27,11 @@ type ContextOptions struct {
 	IncludeMedia bool
 	// Extra 是用户的附加要求，直接追加到 prompt 末尾。
 	Extra string
+	// DescribeSticker 可选：把一条表情消息翻译成「表情：狗头保命」。
+	//
+	// 表情是纯图片，模型看不到内容，只能看到「[表情]」这种占位。
+	// 有了表情库的人工/AI 标签，上下文里就能带上语义，分析质量差别很大。
+	DescribeSticker func(m model.Message) string
 }
 
 // Context 是构建好的上下文。
@@ -89,7 +94,7 @@ func BuildContext(idx *index.Index, o ContextOptions) (Context, error) {
 	omitted := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
-		text := renderMessage(m, o.IncludeMedia)
+		text := renderMessage(m, o.IncludeMedia, o.DescribeSticker)
 		if text == "" {
 			continue
 		}
@@ -128,7 +133,7 @@ func BuildContext(idx *index.Index, o ContextOptions) (Context, error) {
 	return out, nil
 }
 
-func renderMessage(m model.Message, includeMedia bool) string {
+func renderMessage(m model.Message, includeMedia bool, describe func(model.Message) string) string {
 	ts := m.SentAt.Format("2006-01-02 15:04")
 	who := m.SenderName
 	if who == "" {
@@ -138,6 +143,15 @@ func renderMessage(m model.Message, includeMedia bool) string {
 		who = "我"
 	}
 	body := m.Text
+
+	// 图片/表情本身没有文字，但表情库有标签时把它写进上下文，
+	// 否则模型只能看到「[表情]」，完全不知道自己错过了什么。
+	if body == "" && describe != nil && (m.Kind == model.KindSticker || m.Kind == model.KindImage) {
+		if label := describe(m); label != "" {
+			body = "[" + m.Kind.Label() + "：" + label + "]"
+		}
+	}
+
 	if body == "" {
 		if !includeMedia {
 			return ""

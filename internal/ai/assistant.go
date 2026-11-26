@@ -7,13 +7,20 @@ import (
 	"time"
 
 	"github.com/chenz/chat-analyze/internal/index"
+	"github.com/chenz/chat-analyze/internal/model"
 )
 
 // Assistant 把模型配置与索引查询组合成「可分析的助手」。
 type Assistant struct {
 	store *Store
 	idx   *index.Index
+
+	// stickerLabel 由装配层注入：按消息查表情库里的语义标签。
+	stickerLabel func(model.Message) string
 }
+
+// SetStickerLabel 注入表情标签查询（可选）。
+func (a *Assistant) SetStickerLabel(fn func(model.Message) string) { a.stickerLabel = fn }
 
 // NewAssistant 构造助手。
 func NewAssistant(idx *index.Index) (*Assistant, error) {
@@ -106,14 +113,15 @@ func (a *Assistant) Analyze(ctx context.Context, req AnalyzeRequest, emit func(E
 
 func (a *Assistant) runContext(ctx context.Context, client *Client, req AnalyzeRequest, emit func(Event)) error {
 	opts := ContextOptions{
-		Source:       req.Source,
-		Account:      req.Account,
-		SessionID:    req.SessionID,
-		BudgetChars:  req.BudgetChars,
-		ModelWindow:  a.windowOf(req.ModelID),
-		Compress:     req.Compress,
-		IncludeMedia: req.IncludeMedia,
-		Extra:        req.Question,
+		Source:          req.Source,
+		Account:         req.Account,
+		SessionID:       req.SessionID,
+		BudgetChars:     req.BudgetChars,
+		ModelWindow:     a.windowOf(req.ModelID),
+		Compress:        req.Compress,
+		IncludeMedia:    req.IncludeMedia,
+		Extra:           req.Question,
+		DescribeSticker: a.stickerLabel,
 	}
 	if req.From > 0 {
 		opts.From = time.UnixMilli(req.From)

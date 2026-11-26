@@ -127,11 +127,27 @@ create table if not exists sticker (
   hits       integer not null default 1,
   updated_at text not null
 );`)
+	if err != nil {
+		return err
+	}
+
+	// remote_url 让「消息里的 CDN 地址」能反查回本地缓存的表情图：
+	// 聊天流里那些只有地址、没有本地文件的图片，就能直接显示成表情库里的那张。
+	if _, err := s.db.Exec(`alter table sticker add column remote_url text not null default '';`); err != nil {
+		// 列已存在时 SQLite 会报错，忽略即可。
+		if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return err
+		}
+	}
+	_, err = s.db.Exec(`create index if not exists idx_sticker_url on sticker(remote_url);`)
 	return err
 }
 
 // Save 把一张图存进缓存并入库。key 是内容 md5，重复出现只累加 hits。
-func (s *Store) Save(key, ext string, data []byte, source string) error {
+//
+// remoteURL 是该图的 CDN 地址（可为空）：存下来之后，聊天流里只有地址、
+// 没有本地文件的图片就能反查到这里，显示成同一张图。
+func (s *Store) Save(key, ext string, data []byte, source, remoteURL string) error {
 	ext = normalizeExt(ext)
 	name := key + ext
 	path := filepath.Join(s.imgDir, name)
@@ -147,17 +163,43 @@ func (s *Store) Save(key, ext string, data []byte, source string) error {
 
 	now := time.Now().Format(time.RFC3339)
 	_, err := s.db.Exec(`
-insert into sticker(key, ext, bytes, sources, hits, updated_at)
-values(?,?,?,?,1,?)
+insert into sticker(key, ext, bytes, sources, hits, remote_url, updated_at)
+values(?,?,?,?,1,?,?)
 on conflict(key) do update set
   hits = hits + 1,
   updated_at = excluded.updated_at,
+  remote_url = case when ifnull(remote_url,'')='' then excluded.remote_url else remote_url end,
   sources = case
     when instr(sources, ?) > 0 then sources
     when sources = '' then ?
     else sources || ',' || ?
-  end;`, key, ext, len(data), source, now, source, source, source)
+  end;`, key, ext, len(data), source, normalizeRemote(remoteURL), now, source, source, source)
 	return err
+}
+
+// normalizeRemote 去掉签名参数：同一张图在不同消息里的查询串不一样。
+func normalizeRemote(u string) string {
+	u = strings.TrimSpace(u)
+	if i := strings.IndexByte(u, '?'); i >= 0 {
+		u = u[:i]
+	}
+	return u
+}
+
+// FindByRemoteURL 用 CDN 地址反查本地缓存的表情。
+func (s *Store) FindByRemoteURL(u string) (Item, bool) {
+	u = normalizeRemote(u)
+	if u == "" {
+		return Item{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	row := s.db.QueryRow(selectCols+` where remote_url = ? limit 1;`, u)
+	it, err := scanItem(row)
+	if err != nil {
+		return Item{}, false
+	}
+	return it, true
 }
 
 // Get 按 key 取一条。

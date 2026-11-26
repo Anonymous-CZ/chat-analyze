@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileText, MapPin, Phone, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, mediaURL } from "../lib/api";
 import { dayKey, formatClock, formatDay, formatSize } from "../lib/format";
 import { useApp } from "../lib/state";
@@ -166,7 +166,11 @@ function MessageBody({ msg }: { msg: Message }) {
       if (isRemoteOnly(img.path)) {
         return (
           <>
-            <MissingImage url={img.url} note="[图片未缓存，仅存有远端地址]" />
+            <RemoteImage
+              url={img.url}
+              note="[图片未缓存，仅存有远端地址]"
+              className="max-h-[420px] max-w-full rounded-md object-contain shadow-media"
+            />
             {caption}
           </>
         );
@@ -229,7 +233,11 @@ function MessageBody({ msg }: { msg: Message }) {
             </a>
           ) : img ? (
             <div className="mb-1.5">
-              <MissingImage url={img.url} note="[引用图片未缓存]" />
+              <RemoteImage
+                url={img.url}
+                note="[引用图片未缓存]"
+                className="max-h-[360px] max-w-full rounded-md object-contain"
+              />
             </div>
           ) : null}
           {msg.text ? (
@@ -318,6 +326,34 @@ function MissingImage({ url, note }: { url?: string; note: string }) {
         </a>
       ) : null}
     </div>
+  );
+}
+
+// RemoteImage 处理「本地没有文件、只有 CDN 地址」的图片。
+//
+// 关键点：先问后端「这个地址在表情缓存里吗」——导出时抓下来的表情图
+// 就是按地址存进表情库的，能命中就直接显示，不必再依赖可能过期的外链。
+function RemoteImage({
+  url,
+  note,
+  className,
+}: {
+  url?: string;
+  note: string;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!url || failed) {
+    return <MissingImage url={url} note={note} />;
+  }
+  return (
+    <img
+      src={`/api/stickers/lookup?url=${encodeURIComponent(url)}`}
+      alt="表情"
+      loading="lazy"
+      className={className}
+      onError={() => setFailed(true)}
+    />
   );
 }
 

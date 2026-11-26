@@ -91,6 +91,24 @@ func New(cfg Config) (*Service, error) {
 		idx.Close()
 		return nil, err
 	}
+
+	// 把表情库接进 AI 上下文：模型看不到图，但能看到「表情：狗头保命」。
+	s.assistant.SetStickerLabel(func(m model.Message) string {
+		for _, a := range m.Attachments {
+			if a.URL == "" {
+				continue
+			}
+			if it, ok := s.stickers.FindByRemoteURL(a.URL); ok {
+				if it.Label != "" {
+					return it.Label
+				}
+				if it.AILabel != "" {
+					return it.AILabel
+				}
+			}
+		}
+		return ""
+	})
 	return s, nil
 }
 

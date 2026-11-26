@@ -78,7 +78,7 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 				if len(data) == 0 && a.URL != "" {
 					if k, ok := urlKey[a.URL]; ok {
 						// 这个地址已经下过且入库了，只累加引用次数。
-						_ = s.Save(k, ext, nil, m.Source)
+						_ = s.Save(k, ext, nil, m.Source, a.URL)
 						res.Updated++
 						continue
 					}
@@ -105,11 +105,11 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 				seen[key] = true
 
 				if _, ok := s.Get(key); ok {
-					_ = s.Save(key, ext, nil, m.Source)
+					_ = s.Save(key, ext, nil, m.Source, a.URL)
 					res.Updated++
 					continue
 				}
-				if err := s.Save(key, ext, data, m.Source); err != nil {
+				if err := s.Save(key, ext, data, m.Source, a.URL); err != nil {
 					res.Skipped++
 					continue
 				}

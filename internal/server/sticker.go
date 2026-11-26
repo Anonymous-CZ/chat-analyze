@@ -48,6 +48,10 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 1 && parts[0] == "job" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, s.svc.StickerJob())
 
+	case len(parts) == 1 && parts[0] == "lookup" && r.Method == http.MethodGet:
+		// 用消息里的 CDN 地址反查本地缓存：聊天流里只有地址的图片也能显示。
+		s.stickerLookup(w, r)
+
 	case len(parts) == 1 && parts[0] == "clear" && r.Method == http.MethodPost:
 		// 换数据源或想重来一次时使用：清空库与图片缓存，不影响聊天归档。
 		if err := s.svc.Stickers().Clear(); err != nil {
@@ -130,6 +134,31 @@ func (s *Server) stickerImage(w http.ResponseWriter, r *http.Request, key string
 	w.Header().Set("Content-Type", contentTypeOf(ext))
 	w.Header().Set("Cache-Control", "private, max-age=604800")
 	http.ServeContent(w, r, key+ext, st.ModTime(), f)
+}
+
+// stickerLookup 按远端地址回查本地表情缓存，命中则直接返回图片。
+func (s *Server) stickerLookup(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Query().Get("url")
+	it, ok := s.svc.Stickers().FindByRemoteURL(raw)
+	if !ok {
+		writeError(w, http.StatusNotFound, "本地没有缓存这张图")
+		return
+	}
+	f, ext, _, err := s.svc.Stickers().OpenImage(it.Key)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "缓存文件缺失")
+		return
+	}
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取失败")
+		return
+	}
+	w.Header().Set("Content-Type", contentTypeOf(ext))
+	w.Header().Set("Cache-Control", "private, max-age=604800")
+	http.ServeContent(w, r, it.Key+ext, st.ModTime(), f)
 }
 
 // stickerDownload 单张下载：带 Content-Disposition，浏览器直接存盘。
