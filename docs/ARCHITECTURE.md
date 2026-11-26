@@ -41,6 +41,7 @@ internal/media  ◄──── internal/server ────► web/ (React SPA)
 | `internal/source/wechat` | 进程发现、密钥链、SQLCipher 解密、v3/v4 读取 | 写 HTTP、碰前端 |
 | `internal/source/dingtalk` | 数据目录探测、PBKDF2 密钥推导、解密、解析 | 保留 Python 运行时 |
 | `internal/media` | dat/wxgf/silk 转码、ffmpeg 探测、Range 服务 | 直接读来源数据库 |
+| `internal/importer` | 外部文本（手机端 AI 导出）解析、去重、写入 `imports/` | 直接改写 `messages.jsonl` |
 | `internal/index` | FTS5 建表、增量同步、检索、统计、融合视图 | import `internal/source/*` |
 | `internal/ai` | Provider 抽象、上下文预算、SSE、工具循环 | 直连数据库，只走 index 查询接口 |
 | `internal/server` | 路由、中间件、SSE、静态资源 embed | 持有可变全局状态 |

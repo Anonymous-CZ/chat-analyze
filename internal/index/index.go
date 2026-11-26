@@ -213,7 +213,9 @@ func (x *Index) pruneMissing(seen map[string]bool) error {
 }
 
 func fingerprint(m archive.Manifest) string {
-	return fmt.Sprintf("%d|%d|%d|%d", m.SchemaVersion, m.ExportedAt.Unix(), m.Messages, m.Sessions)
+	// import:rev 必须进指纹：补充消息不改变导出时间，否则导入后索引不会重建。
+	return fmt.Sprintf("%d|%d|%d|%d|%s", m.SchemaVersion, m.ExportedAt.Unix(), m.Messages, m.Sessions,
+		m.Extra[archive.ImportRevisionKey])
 }
 
 func (x *Index) isSynced(source, account, fp string) bool {
@@ -348,8 +350,11 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		return sessions, messages, err
 	}
 
-	// 回填每个会话的消息数与最后一条消息摘要（归档里的值可能缺失）。
-	// 摘要优先用正文，非文本消息用类型占位，避免列表里出现空白行。
+	// 回填每个会话的消息数与最后一条消息摘要。
+	//
+	// 必须无条件覆盖：手机端补导的消息写在 imports/ 里，不会更新 sessions.jsonl，
+	// 若沿用归档里的 last_at，会话列表会一直停在 PC 端导出时的位置。
+	// 摘要优先用正文，非文本消息用类型名，避免列表里出现空白行。
 	for sessionID, n := range counts {
 		summary, kind, at := "", "", int64(0)
 		if m, ok := last[sessionID]; ok {
@@ -360,15 +365,11 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 			summary = m.Text
 			kind = string(m.Kind)
 			at = millis(m.SentAt)
-		} else if m, ok := last[sessionID]; ok && summary == "" {
-			// 整段会话都没有正文（只有图片/卡片）时，退回类型名。
+		} else if m, ok := last[sessionID]; ok {
 			summary = m.Kind.Label()
 		}
 		if _, err = tx.Exec(
-			`update session set messages=?,
-			   last_text=case when ifnull(last_text,'')='' then ? else last_text end,
-			   last_kind=case when ifnull(last_kind,'')='' then ? else last_kind end,
-			   last_at=case when ifnull(last_at,0)=0 then ? else last_at end
+			`update session set messages=?, last_text=?, last_kind=?, last_at=?
 			 where source=? and account=? and session_id=?;`,
 			n, summary, kind, at, manifest.Source, manifest.Account, sessionID); err != nil {
 			return sessions, messages, err

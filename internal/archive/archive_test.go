@@ -112,6 +112,64 @@ func TestWriterReaderRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCommitPreservesImports(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "dingtalk", "demo")
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)
+
+	write := func(text string) {
+		w, err := NewWriter(target, Manifest{Source: "dingtalk", Account: "demo", Full: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.WriteSession(model.Session{ID: "s1", Name: "测试", LastAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.WriteMessage(model.Message{
+			ID: "dt-1", SessionID: "s1", Seq: at.UnixMilli(), SentAt: at,
+			SenderName: "张三", Kind: model.KindText, Text: text,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("PC 端消息")
+	if err := AppendImports(target, []model.Message{{
+		ID: "imp-1", SessionID: "s1", Seq: at.Add(time.Hour).UnixMilli(),
+		SentAt: at.Add(time.Hour), SenderName: "张三", Kind: model.KindText,
+		Text: "手机端补的消息",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := BumpImportRevision(target); err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟一次 PC 端重新导出：补充数据与版本号都必须保留。
+	write("PC 端消息（重导）")
+
+	rd, err := Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev := rd.Manifest().Extra[ImportRevisionKey]; rev != "1" {
+		t.Fatalf("重导后导入版本号丢失: %q", rev)
+	}
+	var texts []string
+	if err := rd.IterateMessages(func(m model.Message) error {
+		texts = append(texts, m.Text)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(texts) != 2 || texts[1] != "手机端补的消息" {
+		t.Fatalf("重导后补充消息丢失: %v", texts)
+	}
+}
+
 func TestManifestVersionGuard(t *testing.T) {
 	future := Manifest{SchemaVersion: SchemaVersion + 5}
 	if err := future.Validate(); err == nil {

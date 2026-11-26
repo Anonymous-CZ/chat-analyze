@@ -84,9 +84,23 @@ func (r *Reader) Sessions() ([]model.Session, error) {
 
 // IterateMessages 流式遍历全部消息，按文件内顺序（适配器已按 Seq 升序写出）。
 //
+// 先读来源数据，再读 imports/messages.jsonl 里的补充消息。
+// 两者不保证全局有序，消费方（索引）本来就按 sent_at 排序，不受影响。
 // fn 返回 error 时立即中断并把该错误原样返回。
 func (r *Reader) IterateMessages(fn func(model.Message) error) error {
-	f, err := os.Open(filepath.Join(r.dir, messagesFile))
+	for _, file := range []string{
+		filepath.Join(r.dir, messagesFile),
+		ImportsPath(r.dir),
+	} {
+		if err := r.iterateFile(file, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Reader) iterateFile(name string, fn func(model.Message) error) error {
+	f, err := os.Open(name)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -104,7 +118,7 @@ func (r *Reader) IterateMessages(fn func(model.Message) error) error {
 		}
 		var m model.Message
 		if err := json.Unmarshal(line, &m); err != nil {
-			return fmt.Errorf("解析消息行失败: %w", err)
+			return fmt.Errorf("解析消息行失败 (%s): %w", filepath.Base(name), err)
 		}
 		if m.Source == "" {
 			m.Source = r.manifest.Source

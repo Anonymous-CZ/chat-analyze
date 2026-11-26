@@ -6,6 +6,8 @@ import type {
   ExportSnapshot,
   ExportStartInput,
   Hit,
+  ImportInput,
+  ImportResult,
   Message,
   Meta,
   ModelView,
@@ -85,6 +87,17 @@ export const api = {
     fetch(`/api/sync${rebuild ? "?rebuild=1" : ""}`, { method: "POST" }).then(
       (r) => r.json() as Promise<SyncStats>,
     ),
+
+  // 导入外部导出的纯文本聊天记录（手机端千问等），自动建索引。
+  importText: (input: ImportInput) =>
+    fetch("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<ImportResult>;
+    }),
 
   models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
 

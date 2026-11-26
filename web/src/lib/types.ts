@@ -242,3 +242,29 @@ export interface SyncStats {
   messages: number;
   elapsedMs: number;
 }
+
+/** 外部导出的纯文本聊天记录，补进已有归档会话 */
+export interface ImportInput {
+  source: string;
+  account: string;
+  sessionId: string;
+  sessionName?: string;
+  /** 「我」在聊天里的昵称；留空时后端从已有消息推断 */
+  self?: string;
+  text: string;
+}
+
+export interface ImportResult {
+  sessionId: string;
+  sessionName: string;
+  parsed: number;
+  added: number;
+  skipped: number;
+  sessionTotal: number;
+  firstAt?: string;
+  lastAt?: string;
+  badLines?: number[];
+  badLineCount: number;
+  warnings?: string[];
+  synced: SyncStats;
+}

@@ -51,6 +51,7 @@ func (s *Server) routes() {
 	route("/api/search", s.handleSearch, http.MethodGet)
 	route("/api/overview", s.handleOverview, http.MethodGet)
 	route("/api/sync", s.handleSync, http.MethodPost)
+	route("/api/import", s.handleImport, http.MethodPost)
 
 	// 表情库：GET /api/stickers 用精确路径，其余子资源走前缀。
 	s.mux.HandleFunc("/api/stickers", methods(s.handleStickers, http.MethodGet))

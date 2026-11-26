@@ -7,6 +7,7 @@ import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { ExportAccount, ExportSnapshot } from "../lib/types";
 import { Badge, Button, EmptyState, Input, Panel, Spinner } from "../components/ui";
+import { ImportPanel } from "../components/import-panel";
 
 // ExportRoute 是面向「不想碰命令行」的用户的导出向导：
 // 探测账号 → 勾选 → 点一下 → 看进度 → 自动建索引。
@@ -287,6 +288,8 @@ export function ExportRoute() {
           </div>
         </Panel>
       ) : null}
+
+      <ImportPanel />
 
       <p className="mt-4 text-micro text-tertiary">
         导出只读取本机数据库与进程内存，不会上传任何内容；密钥缓存使用 DPAPI 加密。

@@ -125,6 +125,77 @@ func TestSyncAndSearch(t *testing.T) {
 	}
 }
 
+func TestSyncIncludesImportedMessages(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "dingtalk", "demo")
+	base := time.Date(2026, 11, 1, 9, 0, 0, 0, time.Local)
+
+	w, err := archive.NewWriter(target, archive.Manifest{
+		Source: "dingtalk", Account: "demo", Full: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteSession(model.Session{
+		ID: "s1", Name: "张三", LastAt: base, LastText: "PC 端消息", Messages: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteMessage(model.Message{
+		ID: "dt-1", SessionID: "s1", Seq: base.UnixMilli(), SentAt: base,
+		Kind: model.KindText, Text: "PC 端消息", SenderName: "张三",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := Open(filepath.Join(root, "index", "test.fts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	if _, err := idx.Sync(root); err != nil {
+		t.Fatal(err)
+	}
+
+	later := base.Add(24 * time.Hour)
+	if err := archive.AppendImports(target, []model.Message{{
+		ID: "imp-1", SessionID: "s1", Seq: later.UnixMilli(), SentAt: later,
+		Kind: model.KindText, Text: "手机端补的消息", SenderName: "张三",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.BumpImportRevision(target); err != nil {
+		t.Fatal(err)
+	}
+
+	// 导入不改变导出时间，索引必须靠 import:rev 察觉并重建。
+	st, err := idx.Sync(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Messages != 2 {
+		t.Fatalf("导入后索引消息数 %d，期望 2", st.Messages)
+	}
+	hits, err := idx.Search(Filter{}, "手机端", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("补充消息未进全文索引：命中 %d 条", len(hits))
+	}
+
+	list, err := idx.Sessions(Filter{Source: "dingtalk"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Messages != 2 || list[0].LastText != "手机端补的消息" {
+		t.Fatalf("会话摘要未按补充消息回填: %+v", list)
+	}
+}
+
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

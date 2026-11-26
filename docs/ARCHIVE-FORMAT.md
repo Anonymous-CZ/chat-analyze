@@ -12,6 +12,8 @@
       ├─ manifest.json       # 元信息 + 版本 + 计数
       ├─ sessions.jsonl      # 每行一个 Session
       ├─ messages.jsonl      # 每行一个 Message，按 seq 升序
+      ├─ imports/
+      │  └─ messages.jsonl   # 手机端补导的消息，重导时保留
       └─ attachments/        # 媒体文件
          ├─ images/ab/cd.jpg # 两级 hash 分桶，避免单目录十万文件
          ├─ voices/
@@ -69,6 +71,24 @@
 - `text` **必须已归一化为纯文本**：XML、appmsg、卡片、引用都要摊平，前端与 AI 不处理私有格式；
 - `attachments[].path` 必须是归档内相对 POSIX 路径，禁止绝对路径与 `..`（写入和读取两侧都校验）；
 - `extra` 的键必须带来源前缀（`wechat:` / `dingtalk:`），避免不同来源互相污染。
+
+## imports/ 补充消息
+
+PC 端钉钉只能同步部分历史；手机端「千问办公」能查到更早的记录，按固定格式导出成文本后，
+由导入功能追加到 `imports/messages.jsonl`。它和来源数据分开存放，原因是导出是整份重写：
+
+- `Reader.IterateMessages` 先读 `messages.jsonl`、再读 `imports/messages.jsonl`，索引层无感知；
+- `Writer.Commit` 替换目录时把 `imports/` 原样带到新目录（硬链接，几乎不占空间），
+  **PC 端重新导出不会丢补充数据**；
+- 导入成功后 `manifest.extra["import:rev"]` 递增。索引的增量指纹包含该字段，
+  否则「导出时间没变」会被误判为无变化而跳过重建；
+- 去重口径：同一会话内「发送时间（秒）+ 发送人 + 正文」相同即视为同一条。
+  重复导入幂等，PC 端已导出的重叠部分也不会重复出现；
+- 补充消息的 `id` 形如 `imp-<16 位 hex>`，`extra["import:origin"] = "text"`；
+- `imports/messages.jsonl` 内部 `seq` 单调，全局展示顺序仍以 `sentAt` 为准。
+
+`imports/` 只由导入功能写入，适配器不需要知道它存在；删除它可以清空所有补充消息
+（下次 `Sync` 时因 `import:rev` 变化会重建索引）。
 
 ## 版本演进规则
 

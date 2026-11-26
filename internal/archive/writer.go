@@ -203,6 +203,11 @@ func (w *Writer) Commit() (Manifest, error) {
 	w.manifest.Messages = w.messages
 	w.manifest.Attachments = w.attachments
 
+	// 补充导入的数据不属于本次导出，必须原样带到新目录，否则重导即丢失。
+	if err := w.preserveImports(); err != nil {
+		return w.manifest, fmt.Errorf("保留导入数据失败: %w", err)
+	}
+
 	data, err := json.MarshalIndent(w.manifest, "", "  ")
 	if err != nil {
 		return w.manifest, err
@@ -276,4 +281,23 @@ func writeJSONLine(buf *bufio.Writer, v any) error {
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(v)
+}
+
+// preserveImports 把旧归档里的 imports/ 带到本次导出的临时目录。
+//
+// 同时保留导入版本号：manifest 的计数仍然只描述来源数据，
+// 但索引需要知道「这份归档还有补充消息」，否则导入后不会重建。
+func (w *Writer) preserveImports() error {
+	if data, err := os.ReadFile(filepath.Join(w.target, manifestFile)); err == nil {
+		var old Manifest
+		if json.Unmarshal(data, &old) == nil {
+			if rev := old.Extra[ImportRevisionKey]; rev != "" {
+				if w.manifest.Extra == nil {
+					w.manifest.Extra = map[string]string{}
+				}
+				w.manifest.Extra[ImportRevisionKey] = rev
+			}
+		}
+	}
+	return cloneDir(filepath.Join(w.target, importsDir), filepath.Join(w.tmp, importsDir))
 }
