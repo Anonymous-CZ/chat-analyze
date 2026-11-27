@@ -41,6 +41,10 @@ type Reader struct {
 	// 附件目录列表缓存：同一月份目录会被大量消息命中，重复 ReadDir 是主要瓶颈。
 	attachMu    sync.RWMutex
 	attachCache map[string][]string
+
+	// 收藏表情的 md5 → CDN 地址，首次用到时从 emoticon.db 读。
+	stickerOnce sync.Once
+	stickerURLs map[string]string
 }
 
 // Open 打开 <accountDir>/db_storage。
@@ -129,6 +133,61 @@ func (r *Reader) Close() error {
 
 // Root 返回原始账号目录，导出层据此解析附件绝对路径。
 func (r *Reader) Root() string { return r.root }
+
+// StickerURL 返回收藏/自建表情 md5 对应的 CDN 地址，查不到返回空串。
+//
+// 4.x 的本地表情缓存（cache\<月>\Emoticon、business\emoticon）是加密的，密钥不在
+// emoticon.db 里；能离线还原的只有「收藏表情」——emoticon.db 的
+// kNonStoreEmoticonTable 记了它们的 cdn_url，导出层据此挂 remote/ 占位附件，
+// 再由表情库按地址下载。
+func (r *Reader) StickerURL(md5 string) string {
+	r.stickerOnce.Do(func() {
+		r.stickerURLs = loadEmoticonURLs(filepath.Join(r.dbStorage, "emoticon", "emoticon.db"))
+	})
+	return r.stickerURLs[strings.ToLower(strings.TrimSpace(md5))]
+}
+
+// loadEmoticonURLs 读取 md5 → cdn_url（缺失时退回 thumb_url）。
+func loadEmoticonURLs(dbPath string) map[string]string {
+	out := map[string]string{}
+	if _, err := os.Stat(dbPath); err != nil {
+		return out
+	}
+	db, err := openDB(dbPath)
+	if err != nil {
+		return out
+	}
+	defer db.Close()
+
+	rows, err := db.Query(`select ifnull(md5,''), ifnull(cdn_url,''), ifnull(thumb_url,'') from kNonStoreEmoticonTable`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var md5, cdn, thumb string
+		if err := rows.Scan(&md5, &cdn, &thumb); err != nil {
+			continue
+		}
+		md5 = strings.ToLower(strings.TrimSpace(md5))
+		if md5 == "" {
+			continue
+		}
+		u := strings.TrimSpace(cdn)
+		if u == "" {
+			u = strings.TrimSpace(thumb)
+		}
+		if u == "" {
+			continue
+		}
+		out[md5] = u
+	}
+	if err := rows.Err(); err != nil {
+		return out
+	}
+	return out
+}
 
 // Account 返回账号标识。
 func (r *Reader) Account() string { return r.account }

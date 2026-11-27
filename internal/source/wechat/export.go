@@ -299,6 +299,12 @@ func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m
 		if a.Type == "thumb" {
 			continue
 		}
+		// remote/ 是「只有 CDN 地址、本地没有文件」的占位（4.x 表情常见）：
+		// 归档格式允许这种附件，导出后表情库会按 URL 下载，这里不能丢。
+		if strings.HasPrefix(filepath.ToSlash(a.Path), "remote/") {
+			out = append(out, a)
+			continue
+		}
 		abs := filepath.Join(root, filepath.FromSlash(a.Path))
 		if _, err := os.Stat(abs); err != nil {
 			continue

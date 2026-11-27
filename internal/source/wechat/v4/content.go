@@ -98,6 +98,17 @@ func parseContent(m *model.Message, packed []byte, r *Reader) {
 			relDir := fmt.Sprintf("emoticon/%s", emojiMD5[:2])
 			if f := r.resolveAttach(relDir, emojiMD5, "", true); f != "" {
 				m.Attachments = append(m.Attachments, model.Attachment{Type: "sticker", Path: f})
+			} else if u := r.StickerURL(emojiMD5); u != "" {
+				// 本地没有可读文件（4.x 表情缓存是加密的），但有 CDN 地址：
+				// 挂 remote/ 占位附件，导出后表情库会按 URL 抓成明文图。
+				//nolint:gosec // 只用来生成稳定的归档占位文件名，不用于安全用途
+				sum := md5.Sum([]byte(u))
+				m.Attachments = append(m.Attachments, model.Attachment{
+					Type:     "sticker",
+					Path:     "remote/" + hex.EncodeToString(sum[:8]) + ".url",
+					URL:      u,
+					FileName: emojiMD5,
+				})
 			}
 		}
 
