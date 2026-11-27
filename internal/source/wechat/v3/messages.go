@@ -74,6 +74,10 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 					return err
 				}
 			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return fmt.Errorf("读取会话 %s 消息失败: %w", sessionID, err)
+			}
 			rows.Close()
 			if n < pageSize {
 				break

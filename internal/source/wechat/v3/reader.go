@@ -240,7 +240,13 @@ func (r *Reader) sessionsFromMessages() ([]model.Session, error) {
 			seen[user] = true
 			out = append(out, r.buildSession(user, ts, "", 0, 0))
 		}
+		// 循环内不能 defer：单连接池下 defer 会把连接占到函数结束。
+		err = rows.Err()
+		//nolint:sqlclosecheck // 循环内不能 defer：连接池只有 1 个连接，defer 会把它占到函数结束
 		rows.Close()
+		if err != nil {
+			continue
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastAt.After(out[j].LastAt) })
 	return out, nil

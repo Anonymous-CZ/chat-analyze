@@ -7,6 +7,7 @@ package wxmsg
 
 import (
 	"encoding/xml"
+	"errors"
 	"io"
 	"strings"
 )
@@ -40,7 +41,7 @@ func Parse(data string) (*Node, error) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			lastErr = err

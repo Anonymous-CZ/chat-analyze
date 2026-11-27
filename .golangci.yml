@@ -1,0 +1,82 @@
+# golangci-lint 配置（需要 v2+：go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest）
+#
+# 本项目所有 go 命令必须带 -tags sqlite_fts5，否则 FTS5 相关代码不参与构建，
+# 静态分析会误报「undefined: ...」或被跳过。
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - sqlite_fts5
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # 正确性
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    # 资源泄漏与错误链
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+    - nilerr
+    - errorlint
+    # 安全
+    - gosec
+    # nolint 卫生：禁止裸 //nolint、必须写理由
+    - nolintlint
+  settings:
+    errcheck:
+      check-type-assertions: true
+      # 项目里 _ = x.Close() 属惯例写法，不作为错误处理缺陷
+      check-blank: false
+    gosec:
+      excludes:
+        # 以下规则在本项目是设计必然，不是缺陷：
+        # G103 unsafe：微信密钥要从进程内存读取
+        # G204 子进程参数：内置 ffmpeg 的固定调用
+        # G304 文件包含：归档与媒体路径均先经 archive.SafeRel / Resolve 校验
+        # G104 未检查错误：交给 errcheck 判断（check-blank=false 是刻意选择），
+        # 否则 rows.Close() 这类无操作错误会被两条规则各报一遍
+        - G103
+        - G104
+        - G204
+        - G304
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      # 测试代码不强制检查错误返回与安全规则
+      - path: (.+)_test\.go
+        linters:
+          - errcheck
+          - gosec
+      # 演示数据生成器与内置 ffmpeg 释放逻辑不做安全审查
+      - path: (cmd/mkfixture|internal/media/ffmpegbin)
+        linters:
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: lax
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  # 存量代码有约 150 条历史问题（rowserrcheck 吞 rows.Err、nilerr 返回 nil、
+  # gosec 权限/整数转换等），一次性全量修复会牵动适配器主流程。
+  # 这里只卡「新增/改动」的代码；存量清理完成后再删掉这一行改为全量门禁。
+  # CI 中把 HEAD 换成合并基线，例如 origin/main。
+  new-from-rev: HEAD

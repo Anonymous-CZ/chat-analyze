@@ -65,6 +65,10 @@ func (r *Reader) loadUsers() {
 		}
 		r.users[uid] = userRow{Nick: nick, RealName: real, AvatarID: avatar}
 	}
+	// 用户表是尽力而为：迭代出错时保留已加载的部分，昵称缺失会退回 UID 显示。
+	if err := rows.Err(); err != nil {
+		return
+	}
 }
 
 func (r *Reader) userName(uid string) string {
@@ -167,7 +171,14 @@ func (r *Reader) buildTableMap() {
 				}
 			}
 		}
+		// 单个分表探测失败不影响其它分表：关掉这一份继续。
+		// 循环内不能 defer：连接池只有 1 个连接，defer 会把它占到函数结束。
+		err = rows.Err()
+		//nolint:sqlclosecheck // 循环内不能 defer：连接池只有 1 个连接，defer 会把它占到函数结束
 		rows.Close()
+		if err != nil {
+			continue
+		}
 	}
 }
 
@@ -241,6 +252,10 @@ func (r *Reader) imageURLToLocal(cid string) map[string]string {
 			continue
 		}
 		out[u] = p
+	}
+	// 映射是尽力而为：迭代中途出错也返回已收集的部分。
+	if err := rows.Err(); err != nil {
+		return out
 	}
 	return out
 }
@@ -416,6 +431,10 @@ func (r *Reader) imageURLsByMessage(cid string) map[string]string {
 			out[mid] = u
 		}
 	}
+	// 映射是尽力而为：迭代中途出错也返回已收集的部分。
+	if err := rows.Err(); err != nil {
+		return out
+	}
 	return out
 }
 
@@ -436,6 +455,10 @@ func (r *Reader) imagePathsByMessage(cid string) map[string][]string {
 			continue
 		}
 		out[mid] = append(out[mid], path.Clean(filepathToSlash(p)))
+	}
+	// 映射是尽力而为：迭代中途出错也返回已收集的部分。
+	if err := rows.Err(); err != nil {
+		return out
 	}
 	return out
 }

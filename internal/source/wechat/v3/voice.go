@@ -52,6 +52,12 @@ func (r *Reader) buildVoiceIndex() {
 			}
 			r.voiceMu.Unlock()
 		}
+		// 循环内不能 defer：单连接池下 defer 会把连接占到函数结束。
+		err = rows.Err()
+		//nolint:sqlclosecheck // 循环内不能 defer：连接池只有 1 个连接，defer 会把它占到函数结束
 		rows.Close()
+		if err != nil {
+			continue
+		}
 	}
 }

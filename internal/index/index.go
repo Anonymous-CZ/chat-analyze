@@ -8,6 +8,7 @@ package index
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func Open(path string) (*Index, error) {
 func (x *Index) checkSchemaVersion() error {
 	var cur string
 	err := x.db.QueryRow(`select value from meta where key='schema_version';`).Scan(&cur)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		_, err = x.db.Exec(`insert into meta(key,value) values('schema_version',?);`, fmt.Sprint(SchemaVersion))
 		return err
 	}
