@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { exportLogLine } from "../lib/export-log";
+import { exportLogLine, phaseLabel } from "../lib/export-log";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { ExportAccount, ExportSnapshot } from "../lib/types";
@@ -33,6 +33,16 @@ export function ExportRoute() {
 
   const accounts = list.data?.accounts ?? [];
   const running = snap?.running ?? false;
+
+  // 账号只有一两个时，光用 done/total 会让进度条长时间停在同一格；
+  // 把当前账号的会话进度折算进来，进度条才会跟着「一个个聊天」推进。
+  const ratio = useMemo(() => {
+    if (!snap || snap.total <= 0) return 0;
+    const steps = snap.steps ?? 0;
+    const inFlight = snap.phase === "parse" && steps > 0 ? (snap.step ?? 0) / steps : 0;
+    return Math.min(1, (snap.done + snap.failed + inFlight) / snap.total);
+  }, [snap]);
+  const stageText = running ? phaseLabel(snap?.phase) : "";
 
   // 首次拿到账号后默认勾选所有可用账号，让「点一下就好」成立。
   useEffect(() => {
@@ -232,7 +242,7 @@ export function ExportRoute() {
                 取消
               </Button>
               <span className="text-small text-secondary">
-                {snap?.phase ? `${snap.phase} · ` : ""}
+                {stageText ? `${stageText} · ` : ""}
                 {snap?.message || snap?.current || "正在导出…"}
               </span>
             </>
@@ -265,13 +275,17 @@ export function ExportRoute() {
               {snap.running ? "导出中" : snap.failed > 0 ? "已完成（含失败项）" : "已完成"}
             </span>
             <span className="text-tertiary tnum">
-              {snap.done} / {snap.total} 成功 · {snap.failed} 失败
+              {Math.round(ratio * 100)}% · {snap.done + snap.failed}/{snap.total} 个账号
+              {snap.failed > 0 ? ` · ${snap.failed} 失败` : ""}
+              {snap.running && (snap.steps ?? 0) > 0
+                ? ` · 会话 ${snap.step ?? 0}/${snap.steps}`
+                : ""}
             </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
             <div
               className="h-full rounded-full bg-accent transition-[width] duration-300 ease-calm"
-              style={{ width: `${Math.round(((snap.done + snap.failed) / Math.max(1, snap.total)) * 100)}%` }}
+              style={{ width: `${Math.round(ratio * 100)}%` }}
             />
           </div>
 

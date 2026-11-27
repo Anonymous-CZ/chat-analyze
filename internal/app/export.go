@@ -56,12 +56,18 @@ type ExportEvent struct {
 
 // ExportSnapshot 是任务整体状态。
 type ExportSnapshot struct {
-	Running   bool      `json:"running"`
-	Dest      string    `json:"dest"`
-	Total     int       `json:"total"`
-	Done      int       `json:"done"`
-	Failed    int       `json:"failed"`
-	Current   string    `json:"current,omitempty"`
+	Running bool   `json:"running"`
+	Dest    string `json:"dest"`
+	// Total/Done/Failed 是账号维度的计数。
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	Failed  int    `json:"failed"`
+	Current string `json:"current,omitempty"`
+	// Step/Steps 是「当前账号」内部的会话进度（第几个会话 / 共几个）。
+	// 只导出 1~2 个账号时，光看账号计数会长时间停在同一个百分比，
+	// 前端用这两个值把进度条做细；阶段不是 parse 时保持 0。
+	Step      int       `json:"step,omitempty"`
+	Steps     int       `json:"steps,omitempty"`
 	Phase     string    `json:"phase,omitempty"`
 	Message   string    `json:"message,omitempty"`
 	StartedAt time.Time `json:"startedAt,omitempty"`
@@ -266,6 +272,10 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 
 		s.job.mu.Lock()
 		s.job.snap.Current = key
+		// 换账号时清空上一个账号的会话进度，否则进度条会从 100% 往回掉。
+		s.job.snap.Step, s.job.snap.Steps = 0, 0
+		s.job.snap.Phase = "start"
+		s.job.snap.Message = fmt.Sprintf("开始导出 %s", acc.DisplayName)
 		s.job.mu.Unlock()
 		s.emit("phase", key, fmt.Sprintf("开始导出 %s", acc.DisplayName), model.Progress{Phase: "start"})
 
@@ -279,6 +289,12 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 			s.job.mu.Lock()
 			s.job.snap.Phase = p.Phase
 			s.job.snap.Message = p.Message
+			// 会话级进度只在解析阶段有意义：解密阶段的 current/total 是库文件数，
+			// 换算成账号完成度会给出错误的比例。
+			if p.Phase == "parse" && p.Total > 0 {
+				s.job.snap.Step = p.Current
+				s.job.snap.Steps = p.Total
+			}
 			s.job.mu.Unlock()
 			s.emit(kind, key, p.Err, p)
 		})
@@ -290,6 +306,8 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 
 		s.job.mu.Lock()
 		s.job.snap.Done++
+		// 账号已完成，会话进度归零，避免前端把它重复加到整体百分比里。
+		s.job.snap.Step, s.job.snap.Steps = 0, 0
 		s.job.mu.Unlock()
 		s.emit("log", key, fmt.Sprintf("完成：%d 个会话 / %d 条消息 / %d 个附件",
 			manifest.Sessions, manifest.Messages, manifest.Attachments),
@@ -300,6 +318,7 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 func (s *Service) countFailed(key, msg string) {
 	s.job.mu.Lock()
 	s.job.snap.Failed++
+	s.job.snap.Step, s.job.snap.Steps = 0, 0
 	s.job.mu.Unlock()
 	if msg == "" {
 		msg = "导出失败"

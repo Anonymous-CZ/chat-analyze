@@ -226,6 +226,9 @@ export interface ExportSnapshot {
   done: number;
   failed: number;
   current?: string;
+  /** 当前账号内的会话进度（第几个 / 共几个）；阶段不是解析时为 0 */
+  step?: number;
+  steps?: number;
   phase?: string;
   message?: string;
   startedAt?: string;
