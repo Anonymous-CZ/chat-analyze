@@ -11,11 +11,18 @@ import (
 	"github.com/chenz/chat-analyze/internal/ai"
 )
 
+// handleModels 处理 /api/ai/models：GET 返回列表，POST 新增（无 id）。
+// 新增必须挂在集合路径上：前端就是向 /api/ai/models 发 POST，挂到带斜杠的
+// 子资源路径会先被精确匹配拦住，变成 405「方法不允许」。
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.upsertModel(w, r, "")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"models": s.svc.Models()})
 }
 
-// handleModelByPath 处理 /api/ai/models/<id> 与 /api/ai/models/<id>/test。
+// handleModelByPath 处理 /api/ai/models/<id>（PUT/DELETE）与 <id>/test、<id>/probe。
 //
 // Go 1.21 的 ServeMux 没有路径参数，这里手工切分。
 func (s *Server) handleModelByPath(w http.ResponseWriter, r *http.Request) {
