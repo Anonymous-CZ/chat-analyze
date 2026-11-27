@@ -17,14 +17,26 @@ func filterOf(r *http.Request) index.Filter {
 	return index.Filter{Source: q.Get("source"), Account: q.Get("account")}
 }
 
+// nonNil 把 nil 切片换成空切片再编码。
+//
+// 空数据目录下索引查询会返回 nil 切片，encoding/json 把它编成 null，
+// 而前端类型把这些字段声明为数组，`data.accounts.length` 会直接抛错白屏。
+// 「列表接口永远返回 []」是服务端契约，不指望每个页面都写一遍 `?? []`。
+func nonNil[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
 // handleMeta 下发前端需要的全部静态元数据。
 //
 // 消息类型的中文名只在这里出现一次，前端不再维护第二份映射表。
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"info":    s.svc.Info(),
-		"kinds":   s.svc.Kinds(),
-		"sources": s.svc.Sources(),
+		"kinds":   nonNil(s.svc.Kinds()),
+		"sources": nonNil(s.svc.Sources()),
 		"schema":  archive.SchemaVersion,
 	})
 }
@@ -45,7 +57,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": nonNil(accounts)})
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +67,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "count": len(sessions)})
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": nonNil(sessions), "count": len(sessions)})
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +84,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "count": len(msgs)})
+	writeJSON(w, http.StatusOK, map[string]any{"messages": nonNil(msgs), "count": len(msgs)})
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +99,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hits": hits, "count": len(hits)})
+	writeJSON(w, http.StatusOK, map[string]any{"hits": nonNil(hits), "count": len(hits)})
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {

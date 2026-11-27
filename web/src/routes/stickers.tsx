@@ -169,7 +169,7 @@ export function StickersRoute() {
             onChange={(e) => setModelId(e.target.value)}
             className="h-8 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
           >
-            {(models.data?.models.length ?? 0) === 0 ? <option value="">未配置模型</option> : null}
+            {(models.data?.models?.length ?? 0) === 0 ? <option value="">未配置模型</option> : null}
             {models.data?.models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
@@ -202,7 +202,7 @@ export function StickersRoute() {
             disabled={
               busy !== "" ||
               running ||
-              (models.data?.models.length ?? 0) === 0 ||
+              (models.data?.models?.length ?? 0) === 0 ||
               filter === "reviewed" ||
               filter === "ignored"
             }
@@ -252,7 +252,7 @@ export function StickersRoute() {
         </div>
       ) : null}
 
-      {(models.data?.models.length ?? 0) === 0 ? (
+      {(models.data?.models?.length ?? 0) === 0 ? (
         <div className="mt-3 flex items-center gap-2 rounded-md border border-line bg-panel px-3 py-2 text-small text-secondary">
           <AlertCircle className="h-4 w-4 shrink-0 text-warning" />
           还没有配置模型，「扫描表情」可用，但「AI 打标」需要一个支持看图的视觉模型。

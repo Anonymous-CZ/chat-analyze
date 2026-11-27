@@ -69,7 +69,7 @@ export function OverviewRoute() {
   //   1. 真的没有任何归档 → 引导去导出；
   //   2. 只是当前筛选（来源/账号）没有数据 → 引导清除筛选。
   if (ov.messages === 0) {
-    const hasAny = (sync.data?.accounts.length ?? 0) > 0;
+    const hasAny = (sync.data?.accounts?.length ?? 0) > 0;
     return (
       <div className="h-[calc(100vh-48px)]">
         <EmptyState

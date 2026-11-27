@@ -81,7 +81,7 @@ export function MessageStream() {
           <div className="flex h-24 items-center justify-center">
             <Spinner />
           </div>
-        ) : (q.data?.messages.length ?? 0) === 0 ? (
+        ) : (q.data?.messages?.length ?? 0) === 0 ? (
           <EmptyState title="这个会话没有消息" desc="可能只导出了文本，或该会话已被清空。" />
         ) : (
           groups.map((g) => (

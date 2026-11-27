@@ -19,7 +19,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		s.upsertModel(w, r, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": s.svc.Models()})
+	writeJSON(w, http.StatusOK, map[string]any{"models": nonNil(s.svc.Models())})
 }
 
 // handleModelByPath 处理 /api/ai/models/<id>（PUT/DELETE）与 <id>/test、<id>/probe。

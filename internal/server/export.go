@@ -27,7 +27,7 @@ func (s *Server) handleExportAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts, "count": len(accounts)})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": nonNil(accounts), "count": len(accounts)})
 }
 
 func (s *Server) handleExportStart(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +51,7 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	events, snap := s.svc.ExportEvents(since)
-	writeJSON(w, http.StatusOK, map[string]any{"events": events, "snapshot": snap})
+	writeJSON(w, http.StatusOK, map[string]any{"events": nonNil(events), "snapshot": snap})
 }
 
 func (s *Server) handleExportCancel(w http.ResponseWriter, r *http.Request) {

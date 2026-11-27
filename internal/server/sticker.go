@@ -120,7 +120,7 @@ func (s *Server) listStickers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "stats": stats, "job": s.svc.StickerJob()})
+	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(items), "stats": stats, "job": s.svc.StickerJob()})
 }
 
 func (s *Server) stickerImage(w http.ResponseWriter, r *http.Request, key string) {

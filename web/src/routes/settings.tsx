@@ -226,7 +226,7 @@ export function SettingsRoute() {
           <span className="text-micro text-tertiary">任意 OpenAI 兼容服务</span>
         </div>
 
-        {(models.data?.models.length ?? 0) === 0 ? (
+        {(models.data?.models?.length ?? 0) === 0 ? (
           <EmptyState title="还没有配置模型" desc="添加一个服务后即可对会话发起 AI 分析。" />
         ) : (
           <ul className="divide-y divide-line">
@@ -510,7 +510,7 @@ export function SettingsRoute() {
           />
         </dl>
 
-        {(accounts.data?.accounts.length ?? 0) > 0 ? (
+        {(accounts.data?.accounts?.length ?? 0) > 0 ? (
           <ul className="mt-4 space-y-1">
             {accounts.data?.accounts.map((a) => (
               <li
