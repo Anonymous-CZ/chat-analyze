@@ -94,22 +94,47 @@ func parseContent(m *model.Message, packed []byte, r *Reader) {
 	case model.KindSticker:
 		m.Text = ""
 		emojiMD5 := doc.Attribute("/msg/emoji", "md5")
-		if len(emojiMD5) >= 2 {
-			relDir := fmt.Sprintf("emoticon/%s", emojiMD5[:2])
-			if f := r.resolveAttach(relDir, emojiMD5, "", true); f != "" {
-				m.Attachments = append(m.Attachments, model.Attachment{Type: "sticker", Path: f})
-			} else if u := r.StickerURL(emojiMD5); u != "" {
-				// 本地没有可读文件（4.x 表情缓存是加密的），但有 CDN 地址：
-				// 挂 remote/ 占位附件，导出后表情库会按 URL 抓成明文图。
-				//nolint:gosec // 只用来生成稳定的归档占位文件名，不用于安全用途
-				sum := md5.Sum([]byte(u))
-				m.Attachments = append(m.Attachments, model.Attachment{
-					Type:     "sticker",
-					Path:     "remote/" + hex.EncodeToString(sum[:8]) + ".url",
-					URL:      u,
-					FileName: emojiMD5,
-				})
+		if emojiMD5 == "" {
+			// 4.x 收到的表情只在 androidmd5 里给出内容哈希。
+			emojiMD5 = doc.Attribute("/msg/emoji", "androidmd5")
+		}
+		if len(emojiMD5) < 2 {
+			break
+		}
+
+		relDir := fmt.Sprintf("emoticon/%s", emojiMD5[:2])
+		if f := r.resolveAttach(relDir, emojiMD5, "", true); f != "" {
+			m.Attachments = append(m.Attachments, model.Attachment{Type: "sticker", Path: f})
+			break
+		}
+
+		// 4.x 表情消息自带密钥与地址：encrypturl 是动图（GIF），externurl 是静帧（wxgf）。
+		// 导出层会按 aeskey 解密成明文图；这里先把信息挂在 Extra 上，写完附件再清掉。
+		key := doc.Attribute("/msg/emoji", "aeskey")
+		url := doc.Attribute("/msg/emoji", "encrypturl")
+		if url == "" {
+			url = doc.Attribute("/msg/emoji", "externurl")
+		}
+		if url != "" && len(key) == 32 {
+			if m.Extra == nil {
+				m.Extra = map[string]string{}
 			}
+			m.Extra["wechat:stickerUrl"] = url
+			m.Extra["wechat:stickerKey"] = key
+			m.Extra["wechat:stickerMd5"] = emojiMD5
+			break
+		}
+
+		if u := r.StickerURL(emojiMD5); u != "" {
+			// 没有可用密钥时的兜底：挂 remote/ 占位附件，导出后表情库按 URL 抓明文图。
+			//nolint:gosec // 只用来生成稳定的归档占位文件名，不用于安全用途
+			sum := md5.Sum([]byte(u))
+			m.Attachments = append(m.Attachments, model.Attachment{
+				Type:     "sticker",
+				Path:     "remote/" + hex.EncodeToString(sum[:8]) + ".url",
+				URL:      u,
+				FileName: emojiMD5,
+			})
 		}
 
 	case model.KindCall:

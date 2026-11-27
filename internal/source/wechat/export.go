@@ -101,6 +101,9 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		}
 	}
 
+	// 同一张表情会在会话里反复出现：按 md5 记下已处理结果，只下载一次。
+	stickerCache := map[string]model.Attachment{}
+
 	total := len(sessions)
 	for i, ses := range sessions {
 		if err := ctx.Err(); err != nil {
@@ -110,7 +113,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Title()})
 
 		err := rd.Messages(ses.ID, func(m model.Message) error {
-			s.attachMedia(w, svc, rd, &m)
+			s.attachMedia(w, svc, rd, &m, stickerCache)
 			return w.WriteMessage(m)
 		})
 		if err != nil {
@@ -266,8 +269,13 @@ func (s *Source) newMediaService(acc model.Account, o model.ExportOptions) *medi
 }
 
 // attachMedia 把消息里的原始附件路径转换并写入归档。
-func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m *model.Message) {
+func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m *model.Message, stickerCache map[string]model.Attachment) {
 	root := rd.Root()
+
+	// 4.x 表情：内容不在本地明文缓存里，按消息自带的 aeskey + CDN 地址抓取。
+	if m.Kind == model.KindSticker {
+		s.attachSticker(w, svc, m, stickerCache)
+	}
 
 	// 3.x 语音：原始 silk 存在 MediaMSG 库里，需要按 svrId 取字节再转 MP3。
 	if m.Kind == model.KindVoice {
@@ -319,6 +327,52 @@ func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m
 		out = append(out, att)
 	}
 	m.Attachments = out
+}
+
+// attachSticker 下载并解密 4.x 表情消息（XML 自带 aeskey 与 CDN 地址）。
+//
+// 4.x 的本地表情缓存（cache/<月>/Emoticon、business/emoticon）是加密的，且密钥
+// 不等于消息里的 aeskey，无法离线还原；但消息本身带着密钥与地址，用
+// AES-128-CBC 解开就能拿到明文 GIF（动图）或 wxgf（静帧，交给 ffmpeg）。
+func (s *Source) attachSticker(sink media.Sink, svc *media.Service, m *model.Message, cache map[string]model.Attachment) {
+	if m.Extra == nil {
+		return
+	}
+	rawURL := m.Extra["wechat:stickerUrl"]
+	keyHex := m.Extra["wechat:stickerKey"]
+	name := m.Extra["wechat:stickerMd5"]
+	// 密钥只在本函数内使用，不写进归档。
+	delete(m.Extra, "wechat:stickerUrl")
+	delete(m.Extra, "wechat:stickerKey")
+	delete(m.Extra, "wechat:stickerMd5")
+	if len(m.Extra) == 0 {
+		m.Extra = nil
+	}
+	if rawURL == "" || len(keyHex) != 32 || name == "" || len(m.Attachments) > 0 {
+		return
+	}
+
+	if att, done := cache[name]; done {
+		if att.Path != "" {
+			m.Attachments = append(m.Attachments, att)
+		}
+		return
+	}
+	key, err := hex.DecodeString(keyHex)
+	if err != nil {
+		cache[name] = model.Attachment{}
+		svc.Failed++
+		return
+	}
+	att, err := svc.StoreRemote(sink, rawURL, name, "sticker", key)
+	if err != nil {
+		// 失败不写附件，前端退回 [表情]；同时记住失败，避免同一张图反复重试。
+		cache[name] = model.Attachment{}
+		svc.Failed++
+		return
+	}
+	cache[name] = att
+	m.Attachments = append(m.Attachments, att)
 }
 
 // keyHex 仅用于诊断输出，绝不打印完整密钥。
