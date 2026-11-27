@@ -22,6 +22,9 @@ func wxgfCacheDir() string {
 	return filepath.Join(os.TempDir(), "chat-analyze-wxgf-cache")
 }
 
+// WxgfCacheDir 返回按需转码缓存目录，供界面展示（可随时删除，重转只需算力）。
+func WxgfCacheDir() string { return wxgfCacheDir() }
+
 // WxgfJPEG 把归档里的 .wxgf 转成 JPEG，带磁盘缓存。
 func (s *Service) WxgfJPEG(srcPath string) ([]byte, error) {
 	if !s.FF.Available() {

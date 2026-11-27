@@ -128,12 +128,13 @@ func (x *Index) Sync(root string) (Stats, error) {
 			if !accEntry.IsDir() || strings.Contains(accEntry.Name(), ".tmp-") {
 				continue
 			}
-			st.Archives++
 			dir := filepath.Join(srcDir, accEntry.Name())
 			rd, err := archive.Open(dir)
 			if err != nil {
+				// 不是有效归档（例如数据根下的 partial-*/ 片段快照）不计入统计。
 				continue
 			}
+			st.Archives++
 			manifest := rd.Manifest()
 			seen[manifest.Source+"\x00"+manifest.Account] = true
 			fp := fingerprint(manifest)

@@ -54,6 +54,19 @@
 | `toolVersion` | 产出归档的程序版本，仅诊断用 |
 | `full` | true 表示全量导出覆盖了旧数据；false 表示增量，索引需保留旧条目 |
 
+`manifest.extra` 里已约定的键（都只是提示，不改变 schema 版本）：
+
+| 键 | 说明 |
+| --- | --- |
+| `wechat:kind` | `v3` / `v4`，微信导出时的数据形态 |
+| `wechat:mediaFailed` | 无法还原的附件数量（缺密钥、ffmpeg 失败等） |
+| `wechat:mediaDeferred` | 因「稍后按需转码」而没有转成 JPEG 的图片数量 |
+| `partial` | `"1"` 表示这是只含部分会话的片段快照，不并入主索引 |
+| `import:rev` | 补充导入版本号，索引指纹包含它 |
+
+片段快照的目录形如 `<dest>/partial-<时间戳>/<source>/<account>/`，结构与普通归档完全一致，
+用 `up -data <该目录>` 即可打开；它不会被主数据根的 `index.Sync` 扫到。
+
 ## messages.jsonl
 
 每行是一个 `model.Message` 的 JSON：
@@ -71,7 +84,10 @@
 - `seq` 单调递增，无原生序列时用「秒级时间戳 * 1000 + 序号」；
 - `text` **必须已归一化为纯文本**：XML、appmsg、卡片、引用都要摊平，前端与 AI 不处理私有格式；
 - `attachments[].path` 必须是归档内相对 POSIX 路径，禁止绝对路径与 `..`（写入和读取两侧都校验）；
-- `extra` 的键必须带来源前缀（`wechat:` / `dingtalk:`），避免不同来源互相污染。
+- `extra` 的键必须带来源前缀（`wechat:` / `dingtalk:`），避免不同来源互相污染；
+- 微信 4.x 图片在「稍后按需转码」模式下以 `.wxgf` 落档（`type` 仍是 `image`）：
+  `/media` 读取时转成 JPEG 并缓存，归档本身不会被改写；要得到「干净」的归档，
+  用「导出时立即转码」重新导出即可。
 
 ## imports/ 补充消息
 

@@ -11,6 +11,7 @@ const PHASE_LABEL: Record<string, string> = {
   done: "完成",
   index: "更新索引",
   stickers: "下载表情",
+  partial: "片段快照",
   cancel: "已取消",
   error: "出错",
 };

@@ -33,8 +33,18 @@ type ExportOptions struct {
 	Incremental bool
 	// WithMedia 控制是否还原图片/语音/视频等附件。
 	WithMedia bool
-	// MediaWorkers 是媒体转码并发数，0 表示用来源默认值。
+	// MediaWorkers 是媒体处理并发数，0 表示用来源默认值（当前为 1）。
+	//
+	// 并发只覆盖「解密 / 转码 / 拷贝」这类纯 CPU+IO 工作；归档写入仍是单线程，
+	// 因此 messages.jsonl 的顺序与串行导出一致。
 	MediaWorkers int
+	// DeferImages 为 true 时不在导出阶段调用 ffmpeg 把 wxgf 转成 JPEG，
+	// 归档里保留 .wxgf 原图，查看时由 /media 按需转码并写本机缓存。
+	// 解密（dat → 明文）仍然立即完成：它依赖当前进程内存里的密钥，不能延后。
+	DeferImages bool
+	// Sessions 非空时只导出这些会话（会话 ID 列表）；空表示整账号。
+	// 片段导出由调用方写入独立目录，绝不覆盖整账号归档。
+	Sessions []string
 	// FFmpegPath 由装配层注入，来源不自行探测。
 	FFmpegPath string
 	// Since 只导出该时间之后的消息，Zero 表示不限。

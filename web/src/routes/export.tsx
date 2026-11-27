@@ -6,8 +6,15 @@ import { exportLogLine, phaseLabel } from "../lib/export-log";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { ExportAccount, ExportSnapshot } from "../lib/types";
-import { Badge, Button, EmptyState, Input, Panel, Spinner } from "../components/ui";
+import { Badge, Button, EmptyState, Panel, Spinner } from "../components/ui";
 import { ImportPanel } from "../components/import-panel";
+import { SessionPicker } from "../components/session-picker";
+import {
+  ExportSettings,
+  Segmented,
+  type ExportOptionsState,
+  type ExportScope,
+} from "../components/export-settings";
 
 // ExportRoute 是面向「不想碰命令行」的用户的导出向导：
 // 探测账号 → 勾选 → 点一下 → 看进度 → 自动建索引。
@@ -19,11 +26,18 @@ export function ExportRoute() {
   const list = useQuery({ queryKey: ["export-accounts"], queryFn: api.exportAccounts });
 
   const [picked, setPicked] = useState<string[]>([]);
-  const [dest, setDest] = useState("");
-  const [full, setFull] = useState(false);
-  const [withMedia, setWithMedia] = useState(true);
-  // 默认开启：表情图的 CDN 地址带签名，晚几天再抓就只剩 401。
-  const [withStickers, setWithStickers] = useState(true);
+  const [scope, setScope] = useState<ExportScope>("account");
+  const [pickedSessions, setPickedSessions] = useState<string[]>([]);
+  const [opts, setOpts] = useState<ExportOptionsState>({
+    dest: "",
+    full: false,
+    withMedia: true,
+    // 默认开启：表情图的 CDN 地址带签名，晚几天再抓就只剩 401。
+    withStickers: true,
+    deferImages: false,
+    speed: "safe",
+  });
+  const patchOpts = (patch: Partial<ExportOptionsState>) => setOpts((v) => ({ ...v, ...patch }));
   const [snap, setSnap] = useState<ExportSnapshot | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [err, setErr] = useState("");
@@ -53,8 +67,9 @@ export function ExportRoute() {
   }, [accounts]);
 
   useEffect(() => {
-    if (!dest && env.data?.dataRoot) setDest(env.data.dataRoot);
-  }, [env.data, dest]);
+    if (opts.dest || !env.data?.dataRoot) return;
+    setOpts((v) => ({ ...v, dest: env.data?.dataRoot ?? "" }));
+  }, [env.data, opts.dest]);
 
   // 轮询进度：导出可能十几分钟，轮询比 SSE 更耐断线和后台标签页。
   useEffect(() => {
@@ -91,17 +106,40 @@ export function ExportRoute() {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [logs]);
 
+  // 切到「按会话」时收敛成单账号，并把已选账号保留第一个，
+  // 避免界面上还勾着两个账号、点开始才报错。
+  const changeScope = (v: ExportScope) => {
+    setScope(v);
+    if (v === "sessions") {
+      setPicked((prev) => prev.slice(0, 1));
+      setPickedSessions([]);
+    }
+  };
+
   const start = async () => {
     setErr("");
+    if (scope === "sessions") {
+      if (picked.length !== 1) {
+        setErr("按会话导出一次只能选择一个账号");
+        return;
+      }
+      if (pickedSessions.length === 0) {
+        setErr("请至少勾选一个会话");
+        return;
+      }
+    }
     setLogs([]);
     sinceRef.current = 0;
     try {
       const s = await api.exportStart({
         accounts: picked,
-        dest,
-        full,
-        withMedia,
-        downloadStickers: withStickers,
+        dest: opts.dest,
+        full: opts.full,
+        withMedia: opts.withMedia,
+        downloadStickers: scope === "sessions" ? false : opts.withStickers,
+        sessions: scope === "sessions" ? pickedSessions : undefined,
+        speed: opts.speed,
+        deferImages: opts.deferImages,
       });
       setSnap(s);
     } catch (e) {
@@ -125,7 +163,8 @@ export function ExportRoute() {
     <div className="mx-auto max-w-[900px] px-6 py-6">
       <h1 className="text-display text-primary">导出聊天记录</h1>
       <p className="mt-1 text-small text-secondary">
-        勾选要导出的账号，点开始即可。导出完成后索引会自动更新，不需要再执行任何命令。
+        勾选账号（或按会话挑选）后点开始。整账号导出完成后索引会自动更新；
+        片段快照写到独立目录，不会改动主归档。
       </p>
 
       {env.data && !env.data.admin ? (
@@ -157,18 +196,36 @@ export function ExportRoute() {
       ) : null}
 
       <Panel className="mt-4 p-5">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-subhead text-primary">检测到的账号</h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => list.refetch()}
-            disabled={list.isFetching || running}
-          >
-            <RefreshCw className={list.isFetching ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-            重新检测
-          </Button>
+          <div className="flex items-center gap-2">
+            <span className="text-micro text-tertiary">导出范围</span>
+            <Segmented
+              value={scope}
+              disabled={running}
+              options={[
+                { key: "account", label: "整账号", hint: "导出该账号的全部会话（现状）" },
+                { key: "sessions", label: "按会话", hint: "只导出勾选的会话，写独立快照" },
+              ]}
+              onChange={changeScope}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => list.refetch()}
+              disabled={list.isFetching || running}
+            >
+              <RefreshCw className={list.isFetching ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
+              重新检测
+            </Button>
+          </div>
         </div>
+
+        {scope === "sessions" ? (
+          <p className="mb-2 text-micro text-tertiary">
+            按会话导出一次只能选一个账号；片段写进独立快照目录，不覆盖主归档，也不并入索引。
+          </p>
+        ) : null}
 
         {list.isLoading ? (
           <div className="flex h-20 items-center justify-center">
@@ -188,53 +245,43 @@ export function ExportRoute() {
                 admin={env.data?.admin ?? true}
                 checked={picked.includes(`${a.source}:${a.id}`)}
                 disabled={!a.available || running}
-                onToggle={() =>
-                  setPicked((prev) => {
-                    const key = `${a.source}:${a.id}`;
-                    return prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-                  })
-                }
+                onToggle={() => {
+                  const key = `${a.source}:${a.id}`;
+                  if (scope === "sessions") {
+                    setPicked([key]);
+                    setPickedSessions([]);
+                    return;
+                  }
+                  setPicked((prev) =>
+                    prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+                  );
+                }}
               />
             ))}
           </ul>
         )}
+
+        {scope === "sessions" && accounts.length > 0 ? (
+          <div className="mt-3">
+            <SessionPicker
+              account={picked[0] ?? ""}
+              value={pickedSessions}
+              onChange={setPickedSessions}
+              disabled={running}
+            />
+          </div>
+        ) : null}
       </Panel>
 
-      <Panel className="mt-4 p-5">
-        <h2 className="mb-3 text-subhead text-primary">导出设置</h2>
-        <div className="grid grid-cols-2 gap-4">
-          <label className="col-span-2 flex flex-col gap-1.5">
-            <span className="text-small text-secondary">保存到</span>
-            <Input value={dest} onChange={(e) => setDest(e.target.value)} disabled={running} />
-            <span className="text-micro text-tertiary">
-              建议放在空间充足的非系统盘；导出后可以用 -data 指向这里启动。
-            </span>
-          </label>
+      <ExportSettings
+        value={opts}
+        running={running}
+        sessionsMode={scope === "sessions"}
+        onChange={patchOpts}
+      />
 
-          <Toggle
-            label="全量导出"
-            hint="忽略上次进度，重新导出全部历史"
-            checked={full}
-            disabled={running}
-            onChange={setFull}
-          />
-          <Toggle
-            label="包含媒体文件"
-            hint="图片、语音、视频、文件；关掉只导文本，最快"
-            checked={withMedia}
-            disabled={running}
-            onChange={setWithMedia}
-          />
-          <Toggle
-            label="同时下载表情包"
-            hint="表情图的地址有时效，导出后立刻抓才抓得到；会多花两三分钟"
-            checked={withStickers}
-            disabled={running}
-            onChange={setWithStickers}
-          />
-        </div>
-
-        <div className="mt-4 flex items-center gap-3">
+      <Panel className="mt-4 p-4">
+        <div className="flex flex-wrap items-center gap-3">
           {running ? (
             <>
               <Button variant="danger" size="sm" onClick={() => api.exportCancel()}>
@@ -252,11 +299,15 @@ export function ExportRoute() {
                 variant="primary"
                 size="md"
                 onClick={start}
-                disabled={picked.length === 0}
+                disabled={
+                  picked.length === 0 || (scope === "sessions" && pickedSessions.length === 0)
+                }
                 className="min-w-[140px]"
               >
                 <Download className="h-4 w-4" />
-                开始导出（{picked.length}）
+                {scope === "sessions"
+                  ? `导出 ${pickedSessions.length} 个会话`
+                  : `开始导出（${picked.length}）`}
               </Button>
               {snap && !snap.running && snap.total > 0 ? (
                 <Button variant="secondary" size="md" onClick={() => navigate("overview")}>
@@ -271,8 +322,9 @@ export function ExportRoute() {
       {snap && snap.total > 0 ? (
         <Panel className="mt-4 p-5">
           <div className="mb-2 flex items-center justify-between text-small">
-            <span className="text-primary">
+            <span className="flex items-center gap-2 text-primary">
               {snap.running ? "导出中" : snap.failed > 0 ? "已完成（含失败项）" : "已完成"}
+              {snap.partial ? <Badge tone="accent">片段快照</Badge> : null}
             </span>
             <span className="text-tertiary tnum">
               {Math.round(ratio * 100)}% · {snap.done + snap.failed}/{snap.total} 个账号
@@ -300,6 +352,16 @@ export function ExportRoute() {
               </div>
             ))}
           </div>
+
+          {!snap.running && snap.partial ? (
+            <div className="mt-3 rounded-md border border-line bg-inset px-3 py-2">
+              <div className="text-micro text-tertiary">片段快照位置（主归档未改动）</div>
+              <div className="mt-1 break-all font-mono text-micro text-secondary">{snap.dest}</div>
+              <div className="mt-1 text-micro text-tertiary">
+                用 <code>chat-analyze.exe up -data 该目录</code> 打开这份快照。
+              </div>
+            </div>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -369,32 +431,4 @@ function AccountRow({
   );
 }
 
-function Toggle({
-  label,
-  hint,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2.5">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6366F1] disabled:cursor-not-allowed"
-      />
-      <span>
-        <span className="block text-small text-primary">{label}</span>
-        <span className="block text-micro text-tertiary">{hint}</span>
-      </span>
-    </label>
-  );
-}
+

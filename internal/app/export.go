@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,12 @@ type ExportRequest struct {
 	// 表情图的 CDN 地址带签名、会过期，隔几天再扫就只剩 401。
 	// 所以「导出完马上抓」是唯一可靠的时机，默认开启。
 	DownloadStickers bool `json:"downloadStickers"`
+	// Sessions 非空时只导出这些会话（片段快照），一次只能选一个账号。
+	Sessions []string `json:"sessions,omitempty"`
+	// Speed 是媒体处理档位：safe（默认，1 路）/ balanced（2 路）/ max（最多 6 路）。
+	Speed string `json:"speed,omitempty"`
+	// DeferImages 为 true 时保留 wxgf 原图，查看时按需转码（最快）。
+	DeferImages bool `json:"deferImages,omitempty"`
 }
 
 // ExportEvent 是进度流中的一条事件。
@@ -73,6 +80,8 @@ type ExportSnapshot struct {
 	StartedAt time.Time `json:"startedAt,omitempty"`
 	EndedAt   time.Time `json:"endedAt,omitempty"`
 	NextID    int       `json:"nextId"`
+	// Partial 表示本次是「按会话导出」产生的片段快照，不并入主索引。
+	Partial bool `json:"partial,omitempty"`
 }
 
 const maxExportEvents = 400
@@ -124,6 +133,30 @@ func (s *Service) StartExport(req ExportRequest) error {
 	if len(req.Accounts) == 0 {
 		return errors.New("没有选择任何账号")
 	}
+	partial := len(req.Sessions) > 0
+	if partial && len(req.Accounts) != 1 {
+		return errors.New("按会话导出一次只能选择一个账号")
+	}
+	if partial {
+		srcID, _, ok := splitKey(req.Accounts[0])
+		if !ok {
+			return errors.New("账号标识不合法")
+		}
+		// 会话过滤只有微信实现了；钉钉若静默忽略会比报错更糟（用户以为只导了片段）。
+		if srcID != "wechat" {
+			return errors.New("按会话导出目前只支持微信，钉钉请整账号导出")
+		}
+	}
+
+	s.activityMu.Lock()
+	defer s.activityMu.Unlock()
+
+	s.tjob.mu.Lock()
+	transcoding := s.tjob.running
+	s.tjob.mu.Unlock()
+	if transcoding {
+		return errors.New("补转码任务进行中，请等它结束或先取消")
+	}
 
 	s.job.mu.Lock()
 	if s.job.running {
@@ -138,6 +171,12 @@ func (s *Service) StartExport(req ExportRequest) error {
 		s.job.mu.Unlock()
 		return fmt.Errorf("无法创建导出目录 %s: %w", dest, err)
 	}
+	if partial {
+		// 片段快照必须是独立目录：archive.Writer 会整份替换目标账号目录，
+		// 直接写进数据根会把整账号归档（以及其它会话）覆盖掉。
+		// 这里只定路径、不建目录：导出失败时不留一个空的 partial-* 目录。
+		dest = filepath.Join(dest, "partial-"+time.Now().Format("20060102-150405"))
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.job.running = true
@@ -146,11 +185,34 @@ func (s *Service) StartExport(req ExportRequest) error {
 	s.job.nextID = 0
 	s.job.snap = ExportSnapshot{
 		Running: true, Dest: dest, Total: len(req.Accounts), StartedAt: time.Now(),
+		Partial: partial,
 	}
 	s.job.mu.Unlock()
 
 	go s.runExport(ctx, req, dest)
 	return nil
+}
+
+// SpeedWorkers 把界面档位映射成媒体并发数。
+//
+// 上限低于界面上的「极速」预期：ffmpeg 进程本身还有 min(NumCPU,4) 的
+// 全局信号量，再多也只是排队，反而增加内存与磁盘抖动。
+func SpeedWorkers(speed string) int {
+	switch speed {
+	case "balanced":
+		return 2
+	case "max":
+		n := runtime.NumCPU()
+		if n > 6 {
+			n = 6
+		}
+		if n < 1 {
+			n = 1
+		}
+		return n
+	default:
+		return 1
+	}
 }
 
 // CancelExport 取消当前任务（已写入的文件保留）。
@@ -202,6 +264,8 @@ func (s *Service) emit(kind, account, text string, p model.Progress) {
 }
 
 func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string) {
+	partial := len(req.Sessions) > 0
+
 	defer func() {
 		s.job.mu.Lock()
 		s.job.running = false
@@ -213,6 +277,15 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 		s.job.mu.Unlock()
 
 		s.emit("done", "", fmt.Sprintf("导出结束：成功 %d / 失败 %d", snap.Done, snap.Failed), model.Progress{Phase: "done"})
+
+		if partial {
+			// 片段快照不并入索引：index.Sync 以账号为单位整段重灌，
+			// 并入会把其它会话当成「已删除」清掉。
+			s.emit("log", "", "片段快照："+dest, model.Progress{Phase: "partial"})
+			s.emit("log", "", "主归档与索引未改动；用 chat-analyze.exe up -data "+dest+" 打开这份快照",
+				model.Progress{Phase: "partial"})
+			return
+		}
 
 		// 导出完成后自动增量同步索引，用户无需再点「重新扫描」。
 		if _, err := s.Sync(context.Background()); err != nil {
@@ -280,7 +353,12 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 		s.emit("phase", key, fmt.Sprintf("开始导出 %s", acc.DisplayName), model.Progress{Phase: "start"})
 
 		manifest, err := src.Export(ctx, acc, dest, model.ExportOptions{
-			Full: req.Full, WithMedia: withMedia, FFmpegPath: s.cfg.FFmpegPath,
+			Full:         req.Full,
+			WithMedia:    withMedia,
+			FFmpegPath:   s.cfg.FFmpegPath,
+			MediaWorkers: SpeedWorkers(req.Speed),
+			DeferImages:  req.DeferImages,
+			Sessions:     req.Sessions,
 		}, func(p model.Progress) {
 			kind := "phase"
 			if p.Err != "" {
@@ -309,9 +387,15 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 		// 账号已完成，会话进度归零，避免前端把它重复加到整体百分比里。
 		s.job.snap.Step, s.job.snap.Steps = 0, 0
 		s.job.mu.Unlock()
-		s.emit("log", key, fmt.Sprintf("完成：%d 个会话 / %d 条消息 / %d 个附件",
-			manifest.Sessions, manifest.Messages, manifest.Attachments),
-			model.Progress{Phase: "done"})
+		msg := fmt.Sprintf("完成：%d 个会话 / %d 条消息 / %d 个附件",
+			manifest.Sessions, manifest.Messages, manifest.Attachments)
+		if v := manifest.Extra["wechat:mediaDeferred"]; v != "" {
+			msg += fmt.Sprintf("；%s 张图未转码（查看时按需转码）", v)
+		}
+		if v := manifest.Extra["wechat:mediaFailed"]; v != "" {
+			msg += fmt.Sprintf("；%s 个附件未还原", v)
+		}
+		s.emit("log", key, msg, model.Progress{Phase: "done"})
 	}
 }
 

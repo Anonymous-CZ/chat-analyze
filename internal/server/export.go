@@ -30,6 +30,21 @@ func (s *Server) handleExportAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": nonNil(accounts), "count": len(accounts)})
 }
 
+// handleExportSessions 返回某个账号的会话清单，供「按会话导出」勾选。
+func (s *Server) handleExportSessions(w http.ResponseWriter, r *http.Request) {
+	account := r.URL.Query().Get("account")
+	if account == "" {
+		writeError(w, http.StatusBadRequest, "缺少 account 参数（形如 wechat:wxid_xxx）")
+		return
+	}
+	list, err := s.svc.ExportSessions(r.Context(), account)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
 func (s *Server) handleExportStart(w http.ResponseWriter, r *http.Request) {
 	var req app.ExportRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {

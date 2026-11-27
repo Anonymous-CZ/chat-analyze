@@ -7,6 +7,7 @@ import { providerPresets, reasoningOptions } from "../lib/presets";
 import { useApp } from "../lib/state";
 import type { ModelView } from "../lib/types";
 import { Badge, Button, EmptyState, Field, Input, Panel, Select, Spinner } from "../components/ui";
+import { MediaCachePanel } from "../components/media-cache-panel";
 
 interface FormState {
   id: string;
@@ -534,6 +535,8 @@ export function SettingsRoute() {
           </ul>
         ) : null}
       </Panel>
+
+      <MediaCachePanel />
 
       <p className="mt-4 text-micro text-tertiary">
         当前筛选：{source || "融合"} / {account || "全部账号"}。分析时聊天内容会发送到你配置的模型服务，请自行评估隐私风险。

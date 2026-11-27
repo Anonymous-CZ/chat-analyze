@@ -7,6 +7,7 @@ import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { Attachment, Message } from "../lib/types";
 import { Badge, EmptyState, Spinner } from "./ui";
+import { TranscodeButton } from "./transcode-button";
 
 // MessageStream 是中栏：按日期分组、自己右对齐、对方左对齐。
 export function MessageStream() {
@@ -66,10 +67,24 @@ export function MessageStream() {
           <Badge tone="info">{current.memberCount ?? 0} 人</Badge>
         ) : null}
         <span className="text-small text-tertiary">{current.messages} 条消息</span>
+        {/* 融合视图没有唯一来源，无法定位归档账号，补转码只在单来源会话里出现。 */}
+        {current.source !== "mix" ? (
+          <span className="ml-auto">
+            <TranscodeButton
+              source={current.source}
+              account={current.account}
+              sessionId={current.id}
+            />
+          </span>
+        ) : null}
         <button
           type="button"
           onClick={() => setAiOpen(true)}
-          className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
+          className={
+            current.source === "mix"
+              ? "ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
+              : "inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
+          }
         >
           <Sparkles className="h-3.5 w-3.5" />
           分析这个会话

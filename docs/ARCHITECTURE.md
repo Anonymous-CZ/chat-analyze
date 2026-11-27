@@ -80,6 +80,41 @@ sync_state(source, account, kind, cursor)                        -- 双水位：
 
 写入用 `INSERT ... ON CONFLICT(source, account, id) DO UPDATE`，增量导出重复投递也不会产生脏数据。
 
+### 导出是「有序并发管线」，不是串行回调
+
+早期实现是在 `rd.Messages` 的分页回调里同步做附件处理，而每张 wxgf 都要起一个 ffmpeg
+子进程——分页因此长时间停住，`SharedFFmpeg` 的 4 路并发从未真正用上。现在微信导出改成：
+
+```
+producer（分页读库）→ 有界 jobs → N 个 worker（解密/转码/下载/拷贝）→ collector（按 seq 重排写入）
+```
+
+- 只有 collector 调 `WriteMessage`，所以 `messages.jsonl` 的顺序与串行导出一致；
+- worker 通过 `lockedSink` 串行写附件，同一源文件被多条消息引用时不会互相截断；
+- 并发数由界面「速度/资源」档位决定（1 / 2 / min(NumCPU,6)），ffmpeg 进程数仍有全局上限；
+- v3 语音取字节必须留在 producer 侧（`MediaMSG` 句柄也是单连接池，worker 里查会与分页抢连接）。
+
+### 「片段导出」写独立快照，绝不并入索引
+
+`index.Sync` 以 `(source, account)` 为单位整段重灌：归档变一次就删旧数据再全量插入。
+如果「按会话导出」直接写进 `<数据根>/<source>/<账号>`，`Writer.Commit` 会整份替换账号目录，
+其它会话会被当成「已删除」清掉。因此片段导出写到
+`<dest>/partial-<时间戳>/<source>/<账号>/`，并且本次任务**跳过索引同步**：
+
+- 目录多一层后，`index.Sync` 只会把它当成一个没有 manifest 的来源目录跳过，不污染索引；
+- 打开快照用 `up -data <该目录>`，主归档与检索结果完全不受影响；
+- 代价是同一批附件会与主归档重复占一份磁盘空间，这一点写在导出页的风险说明里。
+
+### 媒体缓存与归档分离
+
+「稍后转码」不写归档：导出时保留 `.wxgf`，`/media/<source>/<account>/<path>` 首次读取时
+调 ffmpeg 转成 JPEG，写到 `%LOCALAPPDATA%\chat-analyze\media-cache\wxgf`（按归档绝对路径的
+md5 命名，mtime 失效）。会话页与设置页的「补转码」只是提前把缓存填好：
+
+- 归档 `messages.jsonl` / `manifest.json` 的语义不变，删除缓存不影响数据；
+- 中断补转码最坏是少几张缓存，不会出现「归档里一半 jpg 一半 wxgf」的坏状态；
+- 代价是归档内仍是 `.wxgf`，第三方工具可能打不开（README 已知限制里写明）。
+
 ### 中文检索
 
 FTS5 + `unicode61`，写入前逐字切分（`内部/index/segment.go`），两字即可命中，

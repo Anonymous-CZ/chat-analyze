@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -115,6 +116,10 @@ type commonFlags struct {
 	open     bool
 	filter   string
 	stickers bool
+	// 媒体处理档位与图片转码时机，与 Web 导出向导保持一致。
+	speed       string
+	deferImages bool
+	sessions    string
 }
 
 func bindCommon(fs *flag.FlagSet) *commonFlags {
@@ -129,6 +134,9 @@ func bindCommon(fs *flag.FlagSet) *commonFlags {
 	fs.BoolVar(&c.open, "open", false, "启动后自动打开浏览器")
 	// 表情图的 CDN 地址带签名，导出后立刻抓才抓得到，所以默认开启。
 	fs.BoolVar(&c.stickers, "stickers", true, "导出后立刻下载表情包（地址有时效）")
+	fs.StringVar(&c.speed, "speed", "safe", "媒体处理档位：safe / balanced / max")
+	fs.BoolVar(&c.deferImages, "defer-images", false, "图片先不转码（保留 wxgf，查看时按需转码，最快）")
+	fs.StringVar(&c.sessions, "sessions", "", "只导出这些会话（逗号分隔的会话 ID，片段快照独立落盘）")
 	return c
 }
 
@@ -194,8 +202,16 @@ func cmdExport(args []string) error {
 	if out == "" {
 		out = c.data
 	}
+	sessions := splitSessions(c.sessions)
+	if len(sessions) > 0 {
+		// 片段快照必须独立落盘：archive.Writer 会整份替换账号目录，
+		// 写进主数据根会把整账号归档（以及其它会话）覆盖掉。
+		out = filepath.Join(out, "partial-"+time.Now().Format("20060102-150405"))
+		fmt.Printf("片段导出 → %s（不并入索引；用 up -data 该目录打开）\n", out)
+	}
 
 	ctx := context.Background()
+	exported := 0
 	for _, src := range source.All() {
 		accounts, err := src.Discover(ctx, source.DiscoverOptions{ManualPath: c.manual})
 		if err != nil || len(accounts) == 0 {
@@ -209,11 +225,18 @@ func cmdExport(args []string) error {
 				fmt.Printf("跳过 %s：%s\n", a.ID, a.Note)
 				continue
 			}
+			if len(sessions) > 0 && exported > 0 {
+				fmt.Println("按会话导出一次只能导出一个账号，已跳过其余账号")
+				continue
+			}
 			fmt.Printf("导出 %s / %s ...\n", src.DisplayName(), a.ID)
 			manifest, err := src.Export(ctx, a, out, model.ExportOptions{
-				Full:       c.full,
-				WithMedia:  true,
-				FFmpegPath: c.ffmpeg,
+				Full:         c.full,
+				WithMedia:    true,
+				FFmpegPath:   c.ffmpeg,
+				MediaWorkers: app.SpeedWorkers(c.speed),
+				DeferImages:  c.deferImages,
+				Sessions:     sessions,
 			}, func(p model.Progress) {
 				if p.Err != "" {
 					fmt.Printf("  ! %s %s: %s\n", p.Phase, p.Message, p.Err)
@@ -232,15 +255,33 @@ func cmdExport(args []string) error {
 				fmt.Printf("  失败: %v\n", err)
 				continue
 			}
+			exported++
 			fmt.Printf("  完成：%d 个会话 / %d 条消息 / %d 个附件\n",
 				manifest.Sessions, manifest.Messages, manifest.Attachments)
+			if v := manifest.Extra["wechat:mediaDeferred"]; v != "" {
+				fmt.Printf("  其中 %s 张图未转码（查看时按需转码）\n", v)
+			}
+			if v := manifest.Extra["wechat:mediaFailed"]; v != "" {
+				fmt.Printf("  其中 %s 个附件未还原\n", v)
+			}
 		}
 	}
 
-	if c.stickers {
+	if c.stickers && len(sessions) == 0 {
 		runStickerFetch(ctx, out, c.ffmpeg)
 	}
 	return nil
+}
+
+// splitSessions 解析 -sessions 的逗号分隔列表。
+func splitSessions(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if v := strings.TrimSpace(part); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // runStickerFetch 导出后立刻抓表情：CDN 地址带签名，晚几天就失效。

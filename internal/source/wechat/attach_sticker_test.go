@@ -66,7 +66,7 @@ func TestAttachStickerDownloadsOnce(t *testing.T) {
 	src := &Source{}
 	svc := &media.Service{}
 	sink := &stickerSink{}
-	cache := map[string]model.Attachment{}
+	cache := newStickerCache()
 
 	first := &model.Message{Kind: model.KindSticker, Extra: extra()}
 	src.attachSticker(sink, svc, first, cache)
@@ -104,7 +104,7 @@ func TestAttachStickerSkipsWithoutKey(t *testing.T) {
 		"wechat:stickerUrl": "https://cdn/should-not-fetch",
 		"wechat:stickerMd5": "902130814e427f28961a1a0f9b644cbe",
 	}}
-	src.attachSticker(sink, &media.Service{}, m, map[string]model.Attachment{})
+	src.attachSticker(sink, &media.Service{}, m, newStickerCache())
 	if len(m.Attachments) != 0 {
 		t.Fatal("没有 aeskey 时不应产出附件")
 	}

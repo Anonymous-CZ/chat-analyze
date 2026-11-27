@@ -62,6 +62,11 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 	if acc.DataDir == "" {
 		return nil, errors.New("账号缺少数据目录")
 	}
+	// 会话过滤只有微信实现；这里必须显式拒绝，静默导出整账号会让用户
+	// 以为只导了勾选的会话。
+	if len(o.Sessions) > 0 {
+		return nil, errors.New("钉钉暂不支持按会话导出，请整账号导出")
+	}
 
 	info, err := buildInfo(acc.DataDir)
 	if err != nil {
@@ -121,6 +126,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 	}
 
 	svc := media.NewService(o.FFmpegPath, media.ImageKey{})
+	svc.DeferImages = o.DeferImages
 	total := len(sessions)
 	for i, ses := range sessions {
 		if err := ctx.Err(); err != nil {

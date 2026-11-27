@@ -5,10 +5,12 @@ package wechat
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chenz/chat-analyze/internal/archive"
@@ -88,6 +90,14 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		w.Abort()
 		return nil, fmt.Errorf("读取会话列表失败: %w", err)
 	}
+	if len(o.Sessions) > 0 {
+		sessions, err = filterSessions(sessions, o.Sessions)
+		if err != nil {
+			w.Abort()
+			return nil, err
+		}
+		manifest.Extra["partial"] = "1"
+	}
 
 	// 会话与成员先落盘：即使消息阶段中断，已导出的部分仍可浏览。
 	for i := range sessions {
@@ -102,7 +112,13 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 	}
 
 	// 同一张表情会在会话里反复出现：按 md5 记下已处理结果，只下载一次。
-	stickerCache := map[string]model.Attachment{}
+	cache := newStickerCache()
+
+	workers := o.MediaWorkers
+	if workers < 1 {
+		workers = 1
+	}
+	sink := &lockedSink{w: w}
 
 	total := len(sessions)
 	for i, ses := range sessions {
@@ -112,18 +128,38 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		}
 		p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Title()})
 
-		err := rd.Messages(ses.ID, func(m model.Message) error {
-			s.attachMedia(w, svc, rd, &m, stickerCache)
-			return w.WriteMessage(m)
-		})
+		// 附件处理放进并发管线后，消息写入顺序由 collector 保证；
+		// 这里只在每条消息落盘时累计附件数，用限频的 media 事件让进度条继续动。
+		attachments := 0
+		nextMediaEvent := 200
+		err := runMediaPipeline(ctx, workers,
+			func(emit func(model.Message) error) error {
+				return rd.Messages(ses.ID, emit)
+			},
+			func(m *model.Message) {
+				s.attachMedia(sink, svc, rd, m, cache)
+			},
+			func(m model.Message) error {
+				attachments += len(m.Attachments)
+				if attachments >= nextMediaEvent {
+					nextMediaEvent += 200
+					p(model.Progress{Phase: "media", Current: attachments,
+						Message: fmt.Sprintf("已处理 %d 个附件", attachments)})
+				}
+				return w.WriteMessage(m)
+			},
+		)
 		if err != nil {
 			// 单个会话失败不应中断整个导出：记录后继续，用户可在日志里定位。
 			p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Title(), Err: err.Error()})
 		}
 	}
 
-	if svc.Failed > 0 {
-		manifest.Extra["wechat:mediaFailed"] = fmt.Sprint(svc.Failed)
+	if svc.Failures() > 0 {
+		manifest.Extra["wechat:mediaFailed"] = fmt.Sprint(svc.Failures())
+	}
+	if svc.DeferredCount() > 0 {
+		manifest.Extra["wechat:mediaDeferred"] = fmt.Sprint(svc.DeferredCount())
 	}
 	p(model.Progress{Phase: "done", Current: total, Total: total, Message: "导出完成"})
 
@@ -265,16 +301,22 @@ func (s *Source) newMediaService(acc model.Account, o model.ExportOptions) *medi
 			key = media.ImageKey{AES: aes, XOR: xor, OK: true}
 		}
 	}
-	return media.NewService(o.FFmpegPath, key)
+	svc := media.NewService(o.FFmpegPath, key)
+	svc.DeferImages = o.DeferImages
+	return svc
 }
 
 // attachMedia 把消息里的原始附件路径转换并写入归档。
-func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m *model.Message, stickerCache map[string]model.Attachment) {
+//
+// 它会在并发管线的 worker 里被调用，因此：
+//   - 只能通过 sink 写附件（由 lockedSink 串行化）；
+//   - 读库操作仅限 v3 的 MediaMSG 句柄，不能碰正在分页的 MSG 连接（连接池为 1）。
+func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *model.Message, stickers *stickerCache) {
 	root := rd.Root()
 
 	// 4.x 表情：内容不在本地明文缓存里，按消息自带的 aeskey + CDN 地址抓取。
 	if m.Kind == model.KindSticker {
-		s.attachSticker(w, svc, m, stickerCache)
+		s.attachSticker(sink, svc, m, stickers)
 	}
 
 	// 3.x 语音：原始 silk 存在 MediaMSG 库里，需要按 svrId 取字节再转 MP3。
@@ -286,7 +328,7 @@ func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m
 					if buf, verr := vr.VoiceData(id); verr == nil {
 						if mp3, merr := media.SilkToMP3(buf); merr == nil {
 							rel := media.AttachmentPath("voices", fmt.Sprintf("%s:%d", m.Account, id), ".mp3")
-							if werr := w.WriteAttachmentBytes(rel, mp3); werr == nil {
+							if werr := sink.WriteAttachmentBytes(rel, mp3); werr == nil {
 								m.Attachments = append(m.Attachments, model.Attachment{
 									Type: "voice", Path: rel, Mime: "audio/mpeg", Size: int64(len(mp3)),
 								})
@@ -317,7 +359,7 @@ func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m
 		if _, err := os.Stat(abs); err != nil {
 			continue
 		}
-		att, err := svc.Store(w, abs, a.Type)
+		att, err := svc.Store(sink, abs, a.Type)
 		if err != nil && att.Path == "" {
 			continue
 		}
@@ -334,7 +376,7 @@ func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, rd reader, m
 // 4.x 的本地表情缓存（cache/<月>/Emoticon、business/emoticon）是加密的，且密钥
 // 不等于消息里的 aeskey，无法离线还原；但消息本身带着密钥与地址，用
 // AES-128-CBC 解开就能拿到明文 GIF（动图）或 wxgf（静帧，交给 ffmpeg）。
-func (s *Source) attachSticker(sink media.Sink, svc *media.Service, m *model.Message, cache map[string]model.Attachment) {
+func (s *Source) attachSticker(sink media.Sink, svc *media.Service, m *model.Message, cache *stickerCache) {
 	if m.Extra == nil {
 		return
 	}
@@ -352,7 +394,7 @@ func (s *Source) attachSticker(sink media.Sink, svc *media.Service, m *model.Mes
 		return
 	}
 
-	if att, done := cache[name]; done {
+	if att, done := cache.get(name); done {
 		if att.Path != "" {
 			m.Attachments = append(m.Attachments, att)
 		}
@@ -360,19 +402,68 @@ func (s *Source) attachSticker(sink media.Sink, svc *media.Service, m *model.Mes
 	}
 	key, err := hex.DecodeString(keyHex)
 	if err != nil {
-		cache[name] = model.Attachment{}
-		svc.Failed++
+		cache.put(name, model.Attachment{})
+		svc.Fail()
 		return
 	}
 	att, err := svc.StoreRemote(sink, rawURL, name, "sticker", key)
 	if err != nil {
 		// 失败不写附件，前端退回 [表情]；同时记住失败，避免同一张图反复重试。
-		cache[name] = model.Attachment{}
-		svc.Failed++
+		cache.put(name, model.Attachment{})
+		svc.Fail()
 		return
 	}
-	cache[name] = att
+	cache.put(name, att)
 	m.Attachments = append(m.Attachments, att)
+}
+
+// stickerCache 是跨会话共享的表情去重表。
+//
+// 并发管线里多个 worker 会同时读写，必须加锁；同一张表情若在两个 worker 里
+// 同时未命中，可能各自下载一次，但落盘路径相同且由 lockedSink 串行化，
+// 结果仍然正确（只是多花一次流量）。
+type stickerCache struct {
+	mu sync.Mutex
+	m  map[string]model.Attachment
+}
+
+func newStickerCache() *stickerCache {
+	return &stickerCache{m: map[string]model.Attachment{}}
+}
+
+func (c *stickerCache) get(name string) (model.Attachment, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	att, ok := c.m[name]
+	return att, ok
+}
+
+func (c *stickerCache) put(name string, att model.Attachment) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m[name] = att
+}
+
+// filterSessions 按用户勾选的会话 ID 过滤，保持读库时的原始顺序。
+//
+// 一个都没匹配到通常意味着会话已被删除或换了账号，必须报错而不是
+// 静默产出一份空归档。
+func filterSessions(sessions []model.Session, want []string) ([]model.Session, error) {
+	keep := make(map[string]bool, len(want))
+	for _, id := range want {
+		keep[id] = true
+	}
+	out := make([]model.Session, 0, len(want))
+	for _, ses := range sessions {
+		if keep[ses.ID] {
+			out = append(out, ses)
+			delete(keep, ses.ID)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("选中的会话都不存在，请重新检测后再试")
+	}
+	return out, nil
 }
 
 // keyHex 仅用于诊断输出，绝不打印完整密钥。

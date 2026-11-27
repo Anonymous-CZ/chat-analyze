@@ -3,6 +3,7 @@ import type {
   ExportAccount,
   ExportEnv,
   ExportEvent,
+  ExportSessionList,
   ExportSnapshot,
   ExportStartInput,
   Hit,
@@ -17,6 +18,10 @@ import type {
   StickerJob,
   StickerStats,
   SyncStats,
+  TranscodeEnv,
+  TranscodeEvent,
+  TranscodeSnapshot,
+  TranscodeStartInput,
 } from "./types";
 
 // 所有请求都走同源（开发期由 vite proxy 转发到 127.0.0.1:8099），
@@ -195,6 +200,10 @@ export const api = {
   exportAccounts: () =>
     getJSON<{ accounts: ExportAccount[]; count: number }>("/api/export/accounts"),
 
+  /** 按会话导出：直接读归档列会话，避免索引过期 */
+  exportSessions: (account: string) =>
+    getJSON<ExportSessionList>(`/api/export/sessions?account=${encodeURIComponent(account)}`),
+
   exportStart: (input: ExportStartInput) =>
     fetch("/api/export/start", {
       method: "POST",
@@ -221,6 +230,26 @@ export const api = {
       if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
       return r.json() as Promise<{ ok: boolean; already?: boolean }>;
     }),
+
+  transcodeEnv: () => getJSON<TranscodeEnv>("/api/transcode/env"),
+
+  transcodeStart: (input: TranscodeStartInput) =>
+    fetch("/api/transcode/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<TranscodeSnapshot>;
+    }),
+
+  transcodeEvents: (since: number) =>
+    getJSON<{ events: TranscodeEvent[]; snapshot: TranscodeSnapshot }>(
+      `/api/transcode/events?since=${since}`,
+    ),
+
+  transcodeCancel: () =>
+    fetch("/api/transcode/cancel", { method: "POST" }).then((r) => r.json()),
 
   saveModel: (input: Record<string, unknown>, id?: string) =>
     fetch(id ? `/api/ai/models/${id}` : "/api/ai/models", {

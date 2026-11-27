@@ -60,10 +60,17 @@ func (s *Server) routes() {
 
 	route("/api/export/env", s.handleExportEnv, http.MethodGet)
 	route("/api/export/accounts", s.handleExportAccounts, http.MethodGet)
+	route("/api/export/sessions", s.handleExportSessions, http.MethodGet)
 	route("/api/export/start", s.handleExportStart, http.MethodPost)
 	route("/api/export/events", s.handleExportEvents, http.MethodGet)
 	route("/api/export/cancel", s.handleExportCancel, http.MethodPost)
 	route("/api/export/elevate", s.handleExportElevate, http.MethodPost)
+
+	// 补转码：只写本机缓存，不改归档。
+	route("/api/transcode/env", s.handleTranscodeEnv, http.MethodGet)
+	route("/api/transcode/start", s.handleTranscodeStart, http.MethodPost)
+	route("/api/transcode/events", s.handleTranscodeEvents, http.MethodGet)
+	route("/api/transcode/cancel", s.handleTranscodeCancel, http.MethodPost)
 
 	route("/api/ai/models", s.handleModels, http.MethodGet, http.MethodPost)
 	route("/api/ai/models/", s.handleModelByPath, http.MethodPost, http.MethodPut, http.MethodDelete)

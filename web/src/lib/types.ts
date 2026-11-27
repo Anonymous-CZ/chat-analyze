@@ -234,6 +234,8 @@ export interface ExportSnapshot {
   startedAt?: string;
   endedAt?: string;
   nextId: number;
+  /** 本次是「按会话导出」产生的片段快照，不并入主索引 */
+  partial?: boolean;
 }
 
 export interface ExportStartInput {
@@ -243,6 +245,66 @@ export interface ExportStartInput {
   withMedia: boolean;
   /** 导出完成后立刻按 CDN 地址抓表情（地址有时效，越早越好） */
   downloadStickers: boolean;
+  /** 非空时只导出这些会话（片段快照，一次只能一个账号） */
+  sessions?: string[];
+  /** 媒体处理档位：safe（1 路）/ balanced（2 路）/ max（最多 6 路） */
+  speed?: "safe" | "balanced" | "max";
+  /** 图片先不转码，归档保留 wxgf，查看时按需转码 */
+  deferImages?: boolean;
+}
+
+/** 按会话导出面板里的一行（来自归档，不走索引） */
+export interface ExportSession {
+  id: string;
+  name: string;
+  remark?: string;
+  type?: string;
+  messages: number;
+  lastAt?: string;
+  memberCount?: number;
+}
+
+export interface ExportSessionList {
+  account: string;
+  /** 该账号还没有可用归档，必须先完整导出一次 */
+  needsExport: boolean;
+  sessions: ExportSession[];
+}
+
+export interface TranscodeEnv {
+  cacheDir: string;
+  ffmpegOk: boolean;
+  running: boolean;
+}
+
+export interface TranscodeEvent {
+  id: number;
+  at: string;
+  kind: "log" | "phase" | "error" | "done";
+  text?: string;
+}
+
+export interface TranscodeSnapshot {
+  running: boolean;
+  source?: string;
+  account?: string;
+  sessionId?: string;
+  total: number;
+  done: number;
+  failed: number;
+  phase?: string;
+  message?: string;
+  cacheDir?: string;
+  startedAt?: string;
+  endedAt?: string;
+  nextId: number;
+}
+
+export interface TranscodeStartInput {
+  source: string;
+  account: string;
+  /** 为空表示整个账号 */
+  sessionId?: string;
 }
 
 export interface SyncStats {
