@@ -298,7 +298,14 @@ function MessageBody({ msg }: { msg: Message }) {
       const sticker = media.find((a) => a.type === "sticker");
       if (!sticker) return <Placeholder text="[表情]" />;
       if (isRemoteOnly(sticker.path)) {
-        return <MissingImage url={sticker.url} note="[表情未缓存]" />;
+        // 只有地址的表情：先按地址回查表情库，导出时抓下来的那张能直接显示。
+        return (
+          <RemoteImage
+            url={sticker.url}
+            note="[表情未缓存]"
+            className="h-28 w-28 object-contain"
+          />
+        );
       }
       return (
         <img

@@ -6,12 +6,19 @@ package media
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto/aes"
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	// 注册解码器：V2 对齐判定要真的把图片解一遍。
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -165,9 +172,11 @@ func pkcs7Unpad(b []byte) []byte {
 
 // DecryptDatV2 解密 V2 dat。
 //
-// AES 段长度有两种对齐规则（不同批次文件不同），只按一种解会在部分文件上
-// 少读一个块，导致后续明文段与 XOR 段整体错位，表现为原图缺一块、边缘绿条。
-// 因此两种都尝试，用「结果是否头尾完整」判定。
+// 头部记录的是 AES 段「明文」长度：PKCS7 总是补块，所以当它是 16 的整数倍时
+// 真正的密文段还要再多一个块（aesSize+16）。不同批次的文件两种规则都有，
+// 因此两个候选都要解，再用 imageScore 判断哪一份像素数据是完整的——
+// 只检查「结尾有没有 IEND / EOI」会误判：少读一个块的 PNG 仍然以 IEND 结尾，
+// 但 IDAT 只覆盖最上面几行，浏览器画出一条后就留白。
 func DecryptDatV2(data, aesKey []byte, xorKey byte) ([]byte, error) {
 	if len(data) < 15 || !IsDatV2(data) {
 		return nil, errors.New("不是 V2 格式的 dat")
@@ -181,7 +190,8 @@ func DecryptDatV2(data, aesKey []byte, xorKey byte) ([]byte, error) {
 		aligned = aesSize + (aes.BlockSize - mod)
 	}
 
-	var headOnly, wxgfBest []byte
+	var best, wxgfBest []byte
+	bestScore := 0
 	for _, sz := range []uint32{aligned, aligned + aes.BlockSize} {
 		out, err := tryV2Aligned(body, sz, xorSize, aesKey, xorKey)
 		if err != nil {
@@ -193,18 +203,22 @@ func DecryptDatV2(data, aesKey []byte, xorKey byte) ([]byte, error) {
 			wxgfBest = out
 			continue
 		}
-		if imageComplete(out) {
+		score := imageScore(out)
+		if score > bestScore {
+			best, bestScore = out, score
+		}
+		if score >= 3 {
 			return out, nil
 		}
-		if hasImageHeader(out) && headOnly == nil {
-			headOnly = out
-		}
+	}
+	if bestScore >= 2 {
+		return best, nil
 	}
 	if wxgfBest != nil {
 		return wxgfBest, nil
 	}
-	if headOnly != nil {
-		return headOnly, nil
+	if best != nil {
+		return best, nil
 	}
 	return nil, errors.New("V2 解密失败：两种对齐方式都无法恢复出完整图片")
 }
@@ -237,32 +251,104 @@ func tryV2Aligned(fileData []byte, alignedAes, xorSize uint32, aesKey []byte, xo
 	return plain, nil
 }
 
-func imageComplete(b []byte) bool {
-	if len(b) < 16 {
-		return false
+// imageScore 给解出的明文打分，用来在两个对齐候选里挑真正完整的那份：
+//
+//	3 = PNG 且 IDAT 解压长度与 IHDR 完全吻合（最强证据）
+//	2 = 能被标准库完整解码的图片
+//	1 = 有合法文件头，但解码不完整（很可能就是少读一个 AES 块的那份）
+//	0 = 识别不出图片
+func imageScore(b []byte) int {
+	if len(b) < 4 {
+		return 0
 	}
-	if b[0] == 0xFF && b[1] == 0xD8 {
-		return b[len(b)-2] == 0xFF && b[len(b)-1] == 0xD9
+	if isPNG(b) {
+		if pngPixelsComplete(b) {
+			return 3
+		}
+		return 1
 	}
-	if b[0] == 0x89 && b[1] == 0x50 {
-		return bytes.HasSuffix(b, []byte{0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82})
+	if !hasImageHeader(b) {
+		return 0
 	}
-	return hasImageHeader(b)
+	if _, _, err := image.Decode(bytes.NewReader(b)); err == nil {
+		return 2
+	}
+	return 1
 }
 
-// imageCompleteLoose 是严格校验全部失败时的兜底：末尾附近有结束标记即可。
-func imageCompleteLoose(b []byte) bool {
-	if len(b) < 16 {
+func isPNG(b []byte) bool {
+	return len(b) >= 8 && bytes.Equal(b[:8], []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+}
+
+// pngPixelsComplete 逐块解析 PNG 并用 IHDR 推算像素数据应有长度。
+// IDAT 只覆盖部分行时（V2 对齐错位的典型症状），解压结果会明显偏短。
+func pngPixelsComplete(b []byte) bool {
+	var (
+		w, h        int
+		bitDepth    int
+		colorType   int
+		interlaced  bool
+		idat        []byte
+		sawEndChunk bool
+	)
+	for pos := 8; pos+12 <= len(b); {
+		length := int(binary.BigEndian.Uint32(b[pos:]))
+		if length < 0 || pos+12+length > len(b) {
+			return false
+		}
+		chunk := string(b[pos+4 : pos+8])
+		switch chunk {
+		case "IHDR":
+			if length < 13 {
+				return false
+			}
+			w = int(binary.BigEndian.Uint32(b[pos+8:]))
+			h = int(binary.BigEndian.Uint32(b[pos+12:]))
+			bitDepth = int(b[pos+16])
+			colorType = int(b[pos+17])
+			interlaced = b[pos+20] != 0
+		case "IDAT":
+			idat = append(idat, b[pos+8:pos+8+length]...)
+		case "IEND":
+			sawEndChunk = true
+		}
+		pos += 12 + length
+		if chunk == "IEND" {
+			break
+		}
+	}
+	// Adam7 隔行扫描的像素排布不同，无法用「行数 × 行字节」推算，交给下一档判定。
+	if !sawEndChunk || w <= 0 || h <= 0 || len(idat) == 0 || interlaced {
 		return false
 	}
-	if b[0] == 0xFF && b[1] == 0xD8 {
-		tail := b
-		if len(tail) > 64 {
-			tail = tail[len(tail)-64:]
-		}
-		return bytes.Contains(tail, []byte{0xFF, 0xD9})
+	channels := 0
+	switch colorType {
+	case 0, 3: // 灰度 / 调色板
+		channels = 1
+	case 2:
+		channels = 3
+	case 4:
+		channels = 2
+	case 6:
+		channels = 4
+	default:
+		return false
 	}
-	return imageComplete(b)
+	switch bitDepth {
+	case 1, 2, 4, 8, 16:
+	default:
+		return false
+	}
+	rowBytes := (w*channels*bitDepth + 7) / 8
+	expected := int64(h) * int64(1+rowBytes)
+	zr, err := zlib.NewReader(bytes.NewReader(idat))
+	if err != nil {
+		return false
+	}
+	// 只读到「理论长度 + 1」：既能判断是否偏短，也不会被畸形 PNG 的解压炸弹拖死。
+	n, err := io.Copy(io.Discard, io.LimitReader(zr, expected+1))
+	_ = zr.Close()
+	return err == nil && n == expected
 }
 
 // KvcommCodes 从本机微信的 kvcomm 目录收集候选 code（4.x 图片密钥的输入）。
