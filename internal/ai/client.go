@@ -90,6 +90,14 @@ func NewClient(m Model, apiKey string) *Client {
 	}
 }
 
+// endpoint 拼出对话接口地址，也允许用户直接粘完整的 /chat/completions 地址。
+func (c *Client) endpoint() string {
+	if strings.HasSuffix(c.BaseURL, "/chat/completions") {
+		return c.BaseURL
+	}
+	return c.BaseURL + "/chat/completions"
+}
+
 type chatPayload struct {
 	Model         string    `json:"model"`
 	Messages      []Message `json:"messages"`
@@ -131,8 +139,7 @@ func (c *Client) Stream(ctx context.Context, msgs []Message, tools []Tool, onTex
 		return nil, err
 	}
 
-	url := c.BaseURL + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +261,57 @@ func parseSSE(body io.Reader, onText func(string)) (*Reply, error) {
 	return reply, nil
 }
 
+// DiscoverModels 拉取服务商的模型清单（OpenAI 兼容的 GET /models）。
+// 拿不到就返回错误，由前端降级成手动填写。
+func DiscoverModels(ctx context.Context, baseURL, apiKey string) ([]string, error) {
+	base := normalizeBaseURL(baseURL)
+	if base == "" {
+		return nil, errors.New("接口地址为空")
+	}
+	base = strings.TrimSuffix(base, "/chat/completions")
+
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("请求模型列表失败: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("返回 %d: %s", resp.StatusCode, summarizeError(body))
+	}
+
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("返回内容不是 OpenAI 兼容格式: %w", err)
+	}
+
+	ids := make([]string, 0, len(out.Data))
+	for _, d := range out.Data {
+		if d.ID != "" {
+			ids = append(ids, d.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("服务商没有返回任何模型")
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
 // Probe 发一次最小请求确认地址、Key、模型名是否正确。
 func (c *Client) Probe(ctx context.Context) error {
 	payload := chatPayload{
@@ -261,7 +319,7 @@ func (c *Client) Probe(ctx context.Context) error {
 		Messages: []Message{{Role: "user", Content: "ping"}},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

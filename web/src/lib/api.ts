@@ -227,15 +227,43 @@ export const api = {
       method: id ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
-    }).then((r) => r.json() as Promise<ModelView>),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<ModelView>;
+    }),
 
   deleteModel: (id: string) =>
-    fetch(`/api/ai/models/${id}`, { method: "DELETE" }).then((r) => r.json()),
+    fetch(`/api/ai/models/${id}`, { method: "DELETE" }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<{ ok: boolean }>;
+    }),
 
   testModel: (id: string) =>
     fetch(`/api/ai/models/${id}/test`, { method: "POST" }).then(
       (r) => r.json() as Promise<{ ok: boolean; error?: string }>,
     ),
+
+  // 让服务商自己报模型清单（OpenAI 兼容 GET /models）。
+  // 编辑已有模型时可以不传 apiKey，后端会用已保存的那把。
+  discoverModels: (baseUrl: string, apiKey: string, modelId = "") =>
+    fetch("/api/ai/discover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl, apiKey, modelId }),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<{ ok: boolean; models?: string[]; message?: string }>;
+    }),
+
+  // 探测函数调用能力：决定「深度检索」能否对该模型开启。
+  probeTools: (id: string) =>
+    fetch(`/api/ai/models/${id}/probe`, { method: "POST" }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<{
+        ok: boolean;
+        probe: { verdict: "yes" | "no" | "unknown"; detail: string; latency: string };
+      }>;
+    }),
 };
 
 // mediaURL 拼出归档内媒体的访问地址。

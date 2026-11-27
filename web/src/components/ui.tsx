@@ -1,5 +1,10 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from "react";
 import { cn } from "../lib/utils";
 
 // 基础组件严格遵循 docs/DESIGN.md 第 6 节：高度、圆角、焦点环、禁用态都固定。
@@ -39,6 +44,21 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
       className={cn(
         "h-8 w-full rounded-md border border-line-strong bg-inset px-3 text-body text-primary",
         "placeholder:text-tertiary",
+        "transition-colors duration-150 ease-calm",
+        "hover:border-line-strong focus:border-accent focus:outline-none",
+        "disabled:cursor-not-allowed disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select
+      className={cn(
+        "h-8 w-full cursor-pointer rounded-md border border-line-strong bg-inset px-3 text-body text-primary",
         "transition-colors duration-150 ease-calm",
         "hover:border-line-strong focus:border-accent focus:outline-none",
         "disabled:cursor-not-allowed disabled:opacity-50",

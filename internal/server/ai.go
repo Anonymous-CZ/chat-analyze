@@ -40,9 +40,46 @@ func (s *Server) handleModelByPath(w http.ResponseWriter, r *http.Request) {
 		s.deleteModel(w, id)
 	case len(parts) == 2 && parts[1] == "test" && r.Method == http.MethodPost:
 		s.testModel(w, r, id)
+	case len(parts) == 2 && parts[1] == "probe" && r.Method == http.MethodPost:
+		s.probeModelTools(w, r, id)
 	default:
 		writeError(w, http.StatusNotFound, "未知的模型接口")
 	}
+}
+
+// handleDiscoverModels 让服务商自己报模型清单（OpenAI 兼容 GET /models）。
+// 编辑已有模型时可以不传 Key，用已保存的那把；失败由前端降级成手动填写。
+func (s *Server) handleDiscoverModels(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		BaseURL string `json:"baseUrl"`
+		APIKey  string `json:"apiKey"`
+		ModelID string `json:"modelId"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+
+	store := s.svc.Assistant().Store()
+	key := strings.TrimSpace(in.APIKey)
+	if key == "" && in.ModelID != "" {
+		if m, ok := store.Get(in.ModelID); ok {
+			if k, err := store.APIKey(m); err == nil {
+				key = k
+			}
+		}
+	}
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "没有可用的 API Key，请先填写")
+		return
+	}
+
+	ids, err := ai.DiscoverModels(r.Context(), in.BaseURL, key)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": ids})
 }
 
 type modelInput struct {
@@ -105,6 +142,28 @@ func (s *Server) testModel(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// probeModelTools 探测 function calling 能力，决定「深度检索」能否安全开启。
+// 只有拿到明确结论才落库；unknown（网络抖动、模型没遵循指令）不覆盖已有结论。
+func (s *Server) probeModelTools(w http.ResponseWriter, r *http.Request, id string) {
+	store := s.svc.Assistant().Store()
+	m, ok := store.Get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "模型不存在")
+		return
+	}
+	// 本地模型（Ollama / LM Studio）本来就没有 Key，不阻断探测。
+	key, _ := store.APIKey(m)
+
+	probe := ai.ProbeToolSupport(r.Context(), m, key)
+	if probe.Verdict == "yes" || probe.Verdict == "no" {
+		if err := store.SetToolProbe(id, probe.Verdict, time.Now().Format("2006-01-02 15:04")); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "probe": probe})
 }
 
 // handleAnalyze 以 SSE 流式返回分析过程。

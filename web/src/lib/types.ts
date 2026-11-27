@@ -138,7 +138,12 @@ export interface ModelView {
   model: string;
   contextWindow: number;
   reasoning?: string;
+  /** 工具调用能力探测结论：空 = 未探测 / yes / no */
+  supportsTools?: "yes" | "no" | "";
+  toolProbeAt?: string;
   hasKey: boolean;
+  /** API Key 末 4 位，用于确认当前用的是哪一把 */
+  keyHint?: string;
 }
 
 export interface StickerItem {

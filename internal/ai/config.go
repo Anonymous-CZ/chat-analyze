@@ -24,13 +24,17 @@ import (
 
 // Model 是一个模型配置，APIKey 以 DPAPI 密文落盘。
 type Model struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	BaseURL       string    `json:"baseUrl"`
-	Model         string    `json:"model"`
-	APIKeyEnc     string    `json:"apiKeyEnc,omitempty"`
-	ContextWindow int       `json:"contextWindow"`
-	Reasoning     string    `json:"reasoning,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	BaseURL       string `json:"baseUrl"`
+	Model         string `json:"model"`
+	APIKeyEnc     string `json:"apiKeyEnc,omitempty"`
+	ContextWindow int    `json:"contextWindow"`
+	Reasoning     string `json:"reasoning,omitempty"`
+	// SupportsTools 是 function calling 能力探测结论：空=未探测 / yes / no。
+	// 「深度检索」模式依赖它，避免对不支持的模型发 tools 参数直接 400。
+	SupportsTools string    `json:"supportsTools,omitempty"`
+	ToolProbeAt   string    `json:"toolProbeAt,omitempty"`
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
@@ -42,13 +46,19 @@ type ModelView struct {
 	Model         string `json:"model"`
 	ContextWindow int    `json:"contextWindow"`
 	Reasoning     string `json:"reasoning,omitempty"`
+	SupportsTools string `json:"supportsTools,omitempty"`
+	ToolProbeAt   string `json:"toolProbeAt,omitempty"`
 	HasKey        bool   `json:"hasKey"`
+	// KeyHint 只暴露末 4 位，便于用户确认用的是哪把 Key。
+	KeyHint string `json:"keyHint,omitempty"`
 }
 
-func (m Model) view() ModelView {
+func (m Model) view(keyHint string) ModelView {
 	return ModelView{
 		ID: m.ID, Name: m.Name, BaseURL: m.BaseURL, Model: m.Model,
-		ContextWindow: m.ContextWindow, Reasoning: m.Reasoning, HasKey: m.APIKeyEnc != "",
+		ContextWindow: m.ContextWindow, Reasoning: m.Reasoning,
+		SupportsTools: m.SupportsTools, ToolProbeAt: m.ToolProbeAt,
+		HasKey: m.APIKeyEnc != "", KeyHint: keyHint,
 	}
 }
 
@@ -120,9 +130,33 @@ func (s *Store) Models() []ModelView {
 	defer s.mu.RUnlock()
 	out := make([]ModelView, 0, len(s.list))
 	for _, m := range s.list {
-		out = append(out, m.view())
+		out = append(out, m.view(s.keyHint(m)))
 	}
 	return out
+}
+
+// keyHint 只暴露 Key 末 4 位，便于用户确认用的是哪一把。
+// 解密失败（换了 Windows 账户）时返回空，不影响列表展示。
+func (s *Store) keyHint(m Model) string {
+	k, err := s.APIKey(m)
+	if err != nil || len(k) < 4 {
+		return ""
+	}
+	return "••••" + k[len(k)-4:]
+}
+
+// SetToolProbe 记录一次工具调用能力探测的结论（仅 yes / no 落库）。
+func (s *Store) SetToolProbe(id, verdict, at string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.list {
+		if s.list[i].ID == id {
+			s.list[i].SupportsTools = verdict
+			s.list[i].ToolProbeAt = at
+			return s.save()
+		}
+	}
+	return fmt.Errorf("模型不存在: %s", id)
 }
 
 // Get 返回模型配置副本。
@@ -142,10 +176,12 @@ func (s *Store) Upsert(in Model, apiKey string) (ModelView, error) {
 	if strings.TrimSpace(in.BaseURL) == "" || strings.TrimSpace(in.Model) == "" {
 		return ModelView{}, errors.New("BaseURL 与模型名不能为空")
 	}
-	if in.ContextWindow <= 0 {
-		in.ContextWindow = 32000
+	// 0 表示未知，按默认预算处理；负数当 0，避免前端传 -1 污染配置。
+	if in.ContextWindow < 0 {
+		in.ContextWindow = 0
 	}
-	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	in.BaseURL = normalizeBaseURL(in.BaseURL)
+	in.Reasoning = normalizeReasoning(in.Reasoning)
 	in.UpdatedAt = time.Now()
 
 	s.mu.Lock()
@@ -170,15 +206,20 @@ func (s *Store) Upsert(in Model, apiKey string) (ModelView, error) {
 			if in.Name == "" {
 				in.Name = s.list[i].Name
 			}
+			// 探测结论不是用户填的表单字段，编辑配置时不能丢。
+			if in.SupportsTools == "" {
+				in.SupportsTools = s.list[i].SupportsTools
+				in.ToolProbeAt = s.list[i].ToolProbeAt
+			}
 			s.list[i] = in
-			return in.view(), s.save()
+			return in.view(s.keyHint(in)), s.save()
 		}
 	}
 	if in.Name == "" {
 		in.Name = in.Model
 	}
 	s.list = append(s.list, in)
-	return in.view(), s.save()
+	return in.view(s.keyHint(in)), s.save()
 }
 
 // Delete 删除模型。
@@ -215,6 +256,32 @@ func (s *Store) APIKey(m Model) (string, error) {
 		return "", err
 	}
 	return string(plain), nil
+}
+
+// normalizeReasoning 只接受各家文档通用的三档，其余按「不传」处理，
+// 避免不认 reasoning_effort 的服务商直接 400。
+func normalizeReasoning(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high":
+		return "high"
+	}
+	return ""
+}
+
+// normalizeBaseURL 去掉结尾斜杠，并在用户漏写协议时补 https。
+func normalizeBaseURL(s string) string {
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	if s == "" {
+		return ""
+	}
+	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		s = "https://" + s
+	}
+	return s
 }
 
 func randomHex(n int) string {

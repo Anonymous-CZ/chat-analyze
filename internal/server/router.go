@@ -67,6 +67,7 @@ func (s *Server) routes() {
 
 	route("/api/ai/models", s.handleModels, http.MethodGet)
 	route("/api/ai/models/", s.handleModelByPath, http.MethodPost, http.MethodPut, http.MethodDelete)
+	route("/api/ai/discover", s.handleDiscoverModels, http.MethodPost)
 	route("/api/ai/analyze", s.handleAnalyze, http.MethodPost)
 
 	route("/media/", s.handleMedia, http.MethodGet)
