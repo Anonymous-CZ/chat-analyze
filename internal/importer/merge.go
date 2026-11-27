@@ -167,6 +167,15 @@ func Merge(opt Options) (Result, error) {
 			target = s
 		}
 
+		// 目标会话可能存在但一条消息都没有（PC 端从没同步过、只有会话壳）。
+		// 这种情况下 fps/ids 里没有它的 key，后面写入会命中 nil map 直接 panic。
+		if fps[target.ID] == nil {
+			fps[target.ID] = map[string]struct{}{}
+		}
+		if ids[target.ID] == nil {
+			ids[target.ID] = map[string]struct{}{}
+		}
+
 		sr := SessionResult{
 			SessionID:   target.ID,
 			SessionName: target.Title(),

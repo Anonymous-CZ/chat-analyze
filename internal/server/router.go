@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -108,7 +109,8 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 
 		defer func() {
 			if rec := recover(); rec != nil {
-				s.log.Printf("panic %s %s: %v", r.Method, r.URL.Path, rec)
+				// 必须带堆栈：只打印 panic 值等于让用户面对一个无法定位的「服务内部错误」。
+				s.log.Printf("panic %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
 				writeError(w, http.StatusInternalServerError, "服务内部错误")
 			}
 			s.log.Printf("%s %s %d %s", r.Method, r.URL.Path, http.StatusOK, time.Since(start).Round(time.Millisecond))
