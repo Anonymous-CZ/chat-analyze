@@ -124,12 +124,12 @@ func (s *Service) storeImage(sink Sink, srcPath, kind string, size int64) (model
 		return model.Attachment{}, err
 	}
 	return model.Attachment{
-		Type:   kind,
-		Path:   rel,
-		Mime:   mimeOfExt(ext),
-		Size:   int64(len(out)),
-		Width:  0,
-		Height: 0,
+		Type:     kind,
+		Path:     rel,
+		Mime:     mimeOfExt(ext),
+		Size:     int64(len(out)),
+		Width:    0,
+		Height:   0,
 		FileName: filepath.Base(srcPath),
 	}, nil
 }

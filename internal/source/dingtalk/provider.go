@@ -1,9 +1,9 @@
 package dingtalk
 
 import (
+	"context"
 	"crypto/md5"
 	"encoding/hex"
-	"context"
 	"errors"
 	"fmt"
 	"os"

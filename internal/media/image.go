@@ -40,7 +40,9 @@ var knownImageHeaders = [][]byte{
 func IsWxgf(b []byte) bool { return len(b) >= 4 && bytes.Equal(b[:4], []byte("wxgf")) }
 
 // IsDatV2 判断字节流是否为 V2 加密的 dat。
-func IsDatV2(b []byte) bool { return len(b) >= datMagicV2Len && bytes.Equal(b[:datMagicV2Len], datMagicV2) }
+func IsDatV2(b []byte) bool {
+	return len(b) >= datMagicV2Len && bytes.Equal(b[:datMagicV2Len], datMagicV2)
+}
 
 func hasImageHeader(b []byte) bool {
 	for _, h := range knownImageHeaders {

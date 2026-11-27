@@ -57,10 +57,10 @@ func buildWechat(root string) error {
 		s := model.Session{
 			ID: sid, Source: "wechat", Account: "wxid_demo",
 			Name: name, Type: model.SessionPrivate,
-			LastAt:    now.Add(-time.Duration(i) * 3 * time.Hour),
-			LastText:  sampleText(i, 5),
-			LastKind:  model.KindText,
-			Messages:  6,
+			LastAt:   now.Add(-time.Duration(i) * 3 * time.Hour),
+			LastText: sampleText(i, 5),
+			LastKind: model.KindText,
+			Messages: 6,
 		}
 		if i == 2 {
 			s.Type = model.SessionGroup

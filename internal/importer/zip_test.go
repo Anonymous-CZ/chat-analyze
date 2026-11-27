@@ -81,7 +81,7 @@ func TestParseZipJSONAndText(t *testing.T) {
 	}`)
 	zipData := makeZip(t, map[string][]byte{
 		"chat-analyze.json": jsonData,
-		"项目群.txt":          []byte("2026-11-20 09:01:00\t李四\t文本消息\n"),
+		"项目群.txt":           []byte("2026-11-20 09:01:00\t李四\t文本消息\n"),
 	})
 
 	doc, err := ParseZip(zipData)
@@ -98,10 +98,10 @@ func TestParseZipJSONAndText(t *testing.T) {
 
 func TestParseZipSkipsUnsafeAndJunkEntries(t *testing.T) {
 	zipData := makeZip(t, map[string][]byte{
-		"../evil.txt":     []byte("2026-11-20 09:00:00\t张三\t越界\n"),
-		"__MACOSX/a.txt":  []byte("2026-11-20 09:00:00\t张三\t垃圾\n"),
-		".hidden.txt":     []byte("2026-11-20 09:00:00\t张三\t隐藏\n"),
-		"readme.txt":      []byte("这不是消息格式\n"),
+		"../evil.txt":    []byte("2026-11-20 09:00:00\t张三\t越界\n"),
+		"__MACOSX/a.txt": []byte("2026-11-20 09:00:00\t张三\t垃圾\n"),
+		".hidden.txt":    []byte("2026-11-20 09:00:00\t张三\t隐藏\n"),
+		"readme.txt":     []byte("这不是消息格式\n"),
 	})
 
 	_, err := ParseZip(zipData)

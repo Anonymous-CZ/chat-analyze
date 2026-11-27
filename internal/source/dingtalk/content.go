@@ -54,7 +54,7 @@ const (
 	ctCardAlt   = 2950
 	// ctQuote 是引用消息：既有被引用的内容，也可能是「图片 + 文字」组合。
 	// 早期版本按「富文本图片」处理，结果引用整段丢失、图片下的文字也不显示。
-	ctQuote  = 3100
+	ctQuote     = 3100
 	ctVideoCall = 2100
 )
 
@@ -229,9 +229,9 @@ type QuoteMarkdown struct {
 // 发送人进 Quote、图片进附件、剩下的是正文。
 func ParseQuoteMarkdown(md string) QuoteMarkdown {
 	var (
-		out             QuoteMarkdown
-		quoted, reply   []string
-		afterSeparator  bool
+		out            QuoteMarkdown
+		quoted, reply  []string
+		afterSeparator bool
 	)
 	for _, raw := range strings.Split(md, "\n") {
 		line := strings.TrimSpace(raw)

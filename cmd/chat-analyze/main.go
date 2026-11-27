@@ -106,11 +106,11 @@ func usage() {
 }
 
 type commonFlags struct {
-	data   string
-	out    string
-	ffmpeg string
-	manual string
-	full   bool
+	data     string
+	out      string
+	ffmpeg   string
+	manual   string
+	full     bool
 	addr     string
 	open     bool
 	filter   string
@@ -211,8 +211,8 @@ func cmdExport(args []string) error {
 			}
 			fmt.Printf("导出 %s / %s ...\n", src.DisplayName(), a.ID)
 			manifest, err := src.Export(ctx, a, out, model.ExportOptions{
-				Full:      c.full,
-				WithMedia: true,
+				Full:       c.full,
+				WithMedia:  true,
 				FFmpegPath: c.ffmpeg,
 			}, func(p model.Progress) {
 				if p.Err != "" {

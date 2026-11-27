@@ -117,13 +117,13 @@ type Member struct {
 
 // Contact 是一个联系人或群。
 type Contact struct {
-	ID      string `json:"id"`
-	Source  string `json:"source"`
-	Name    string `json:"name,omitempty"`
-	Remark  string `json:"remark,omitempty"`
-	Alias   string `json:"alias,omitempty"`
-	Type    string `json:"type,omitempty"` // friend / group / official / bot
-	Avatar  string `json:"avatar,omitempty"`
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Name   string `json:"name,omitempty"`
+	Remark string `json:"remark,omitempty"`
+	Alias  string `json:"alias,omitempty"`
+	Type   string `json:"type,omitempty"` // friend / group / official / bot
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // Title 返回展示名：备注优先。

@@ -26,10 +26,10 @@ type Index struct {
 
 // Stats 是一次同步的结果。
 type Stats struct {
-	Archives  int `json:"archives"`
-	Skipped   int `json:"skipped"`
-	Sessions  int `json:"sessions"`
-	Messages  int `json:"messages"`
+	Archives  int   `json:"archives"`
+	Skipped   int   `json:"skipped"`
+	Sessions  int   `json:"sessions"`
+	Messages  int   `json:"messages"`
 	ElapsedMS int64 `json:"elapsedMs"`
 }
 

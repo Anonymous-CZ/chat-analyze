@@ -39,11 +39,11 @@ type Writer struct {
 	sessBuf  *bufio.Writer
 	msgBuf   *bufio.Writer
 
-	sessions  int
-	messages  int
+	sessions    int
+	messages    int
 	attachments int
-	committed bool
-	closed    bool
+	committed   bool
+	closed      bool
 }
 
 // NewWriter 准备一个归档写入器。target 是最终目录（通常 <root>/<source>/<account>）。

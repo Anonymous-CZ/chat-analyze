@@ -72,11 +72,11 @@ var V3 = Variant{
 
 // V4 微信 4.x（SQLCipher 4 参数）。
 var V4 = Variant{
-	Name:    "sqlcipher4",
-	Iter:    256000,
-	NewHash: sha512.New,
-	HMACLen: sha512.Size,
-	Reserve: 80,
+	Name:      "sqlcipher4",
+	Iter:      256000,
+	NewHash:   sha512.New,
+	HMACLen:   sha512.Size,
+	Reserve:   80,
 	DeriveKey: func(encKey, _ []byte) []byte { return encKey },
 }
 

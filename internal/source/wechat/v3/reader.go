@@ -26,8 +26,8 @@ type Reader struct {
 	root    string
 	account string
 
-	core *sql.DB   // MicroMsg.db
-	msg  []*sql.DB // MSG*.db
+	core  *sql.DB   // MicroMsg.db
+	msg   []*sql.DB // MSG*.db
 	media []*sql.DB // MediaMSG*.db
 
 	self model.Member

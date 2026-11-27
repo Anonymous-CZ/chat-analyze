@@ -37,10 +37,10 @@ var (
 
 // Manifest 是归档的元信息，也是 reader 的第一道校验。
 type Manifest struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	Source        string    `json:"source"`
-	Account       string    `json:"account"`
-	DisplayName   string    `json:"displayName,omitempty"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Source        string `json:"source"`
+	Account       string `json:"account"`
+	DisplayName   string `json:"displayName,omitempty"`
 	// AppVersion 是被解析软件的版本（微信 4.0.3 / 钉钉 v3）。
 	AppVersion string `json:"appVersion,omitempty"`
 	// Tool 是产出归档的程序名，固定为 ToolName。
@@ -52,9 +52,9 @@ type Manifest struct {
 	// 存在的意义：消息的 isSelf 是导出时算的，一旦判定规则出错，
 	// 整个归档的左右方向就全反了。把本人 ID 一并落盘，索引层就能在
 	// 读取时复核并纠正，而不必要求用户重新导出。
-	SelfUID string `json:"selfUid,omitempty"`
-	ExportedAt  time.Time `json:"exportedAt"`
-	Full        bool      `json:"full"`
+	SelfUID    string    `json:"selfUid,omitempty"`
+	ExportedAt time.Time `json:"exportedAt"`
+	Full       bool      `json:"full"`
 	// Counts 便于前端在不解流整个 jsonl 的情况下展示规模。
 	Sessions    int `json:"sessions"`
 	Messages    int `json:"messages"`

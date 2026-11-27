@@ -23,8 +23,8 @@ import (
 // imports/messages.jsonl 由导入功能维护；导出器不需要知道它存在，
 // 但 Writer.Commit 会在替换目录时把它原样保留下来。
 const (
-	importsDir         = "imports"
-	importsFile        = "messages.jsonl"
+	importsDir          = "imports"
+	importsFile         = "messages.jsonl"
 	importsSessionsFile = "sessions.jsonl"
 
 	// ImportRevisionKey 是 manifest.extra 里的导入版本号。

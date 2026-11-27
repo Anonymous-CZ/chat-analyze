@@ -263,16 +263,16 @@ func (r *Reader) Sessions() ([]model.Session, error) {
 		}
 		info := r.userInfo(username)
 		s := model.Session{
-			ID:      username,
-			Source:  "wechat",
-			Account: r.account,
-			Name:    info.Name,
-			Remark:  info.Remark,
-			Type:    sessionType(username),
-			LastAt:  unixTime(ts),
+			ID:       username,
+			Source:   "wechat",
+			Account:  r.account,
+			Name:     info.Name,
+			Remark:   info.Remark,
+			Type:     sessionType(username),
+			LastAt:   unixTime(ts),
 			LastKind: kindOfSession(int(lastType), int(lastSub)),
 			LastText: summary,
-			Avatar:  avatarRel(info.Avatar),
+			Avatar:   avatarRel(info.Avatar),
 		}
 		if s.Name == "" {
 			s.Name = username

@@ -38,8 +38,8 @@ type ToolFunction struct {
 
 // Tool 是工具声明。
 type Tool struct {
-	Type     string      `json:"type"`
-	Function ToolSchema  `json:"function"`
+	Type     string     `json:"type"`
+	Function ToolSchema `json:"function"`
 }
 
 // ToolSchema 是工具的函数签名。
@@ -113,10 +113,10 @@ func (c *Client) Stream(ctx context.Context, msgs []Message, tools []Tool, onTex
 	}
 
 	payload := chatPayload{
-		Model:    c.Model,
-		Messages: msgs,
-		Stream:   true,
-		Tools:    tools,
+		Model:     c.Model,
+		Messages:  msgs,
+		Stream:    true,
+		Tools:     tools,
 		Reasoning: c.Reasoning,
 	}
 	if len(tools) > 0 {

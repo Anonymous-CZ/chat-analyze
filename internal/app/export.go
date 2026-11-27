@@ -56,17 +56,17 @@ type ExportEvent struct {
 
 // ExportSnapshot 是任务整体状态。
 type ExportSnapshot struct {
-	Running  bool      `json:"running"`
-	Dest     string    `json:"dest"`
-	Total    int       `json:"total"`
-	Done     int       `json:"done"`
-	Failed   int       `json:"failed"`
-	Current  string    `json:"current,omitempty"`
-	Phase    string    `json:"phase,omitempty"`
-	Message  string    `json:"message,omitempty"`
+	Running   bool      `json:"running"`
+	Dest      string    `json:"dest"`
+	Total     int       `json:"total"`
+	Done      int       `json:"done"`
+	Failed    int       `json:"failed"`
+	Current   string    `json:"current,omitempty"`
+	Phase     string    `json:"phase,omitempty"`
+	Message   string    `json:"message,omitempty"`
 	StartedAt time.Time `json:"startedAt,omitempty"`
-	EndedAt  time.Time `json:"endedAt,omitempty"`
-	NextID   int       `json:"nextId"`
+	EndedAt   time.Time `json:"endedAt,omitempty"`
+	NextID    int       `json:"nextId"`
 }
 
 const maxExportEvents = 400
@@ -82,11 +82,11 @@ type exportJob struct {
 
 // ExportEnv 是导出页需要的环境信息。
 type ExportEnv struct {
-	Admin     bool   `json:"admin"`
-	DataRoot  string `json:"dataRoot"`
-	FFmpegOK  bool   `json:"ffmpegOk"`
-	Platform  string `json:"platform"`
-	Archives  int    `json:"archives"`
+	Admin    bool   `json:"admin"`
+	DataRoot string `json:"dataRoot"`
+	FFmpegOK bool   `json:"ffmpegOk"`
+	Platform string `json:"platform"`
+	Archives int    `json:"archives"`
 }
 
 var errBusy = errors.New("已有导出任务在进行，请等它结束或先取消")

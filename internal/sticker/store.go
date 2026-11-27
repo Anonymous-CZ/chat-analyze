@@ -424,9 +424,9 @@ const selectCols = `select key, ext, bytes, status, label, tags,
 
 func scanItem(sc interface{ Scan(...any) error }) (Item, error) {
 	var (
-		it       Item
-		tagsRaw  string
-		aiRaw    string
+		it      Item
+		tagsRaw string
+		aiRaw   string
 	)
 	err := sc.Scan(&it.Key, &it.Ext, &it.Bytes, &it.Status, &it.Label, &tagsRaw,
 		&it.AILabel, &aiRaw, &it.AIConf, &it.AIModel, &it.AIAt, &it.Sources, &it.Hits, &it.UpdatedAt)

@@ -48,11 +48,11 @@ const (
 
 // KindSpec 描述一种消息类型的展示与检索语义。
 type KindSpec struct {
-	Kind      Kind     `json:"kind"`
-	Label     string   `json:"label"`     // 中文展示名，全项目唯一来源
-	Category  Category `json:"category"`  // 分组口径
-	Icon      string   `json:"icon"`      // 前端图标名（lucide）
-	Searchable bool    `json:"searchable"` // 是否进入全文索引
+	Kind       Kind     `json:"kind"`
+	Label      string   `json:"label"`      // 中文展示名，全项目唯一来源
+	Category   Category `json:"category"`   // 分组口径
+	Icon       string   `json:"icon"`       // 前端图标名（lucide）
+	Searchable bool     `json:"searchable"` // 是否进入全文索引
 	// Placeholder 是消息正文为空时给 AI 与前端看的占位文字，
 	// 例如图片消息在上下文里表现为 "[图片]"。
 	Placeholder string `json:"placeholder"`

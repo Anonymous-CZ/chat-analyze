@@ -36,13 +36,13 @@ type ContextOptions struct {
 
 // Context 是构建好的上下文。
 type Context struct {
-	System     string
-	User       string
-	Messages   int
-	Omitted    int
-	Chars      int
-	FirstAt    time.Time
-	LastAt     time.Time
+	System      string
+	User        string
+	Messages    int
+	Omitted     int
+	Chars       int
+	FirstAt     time.Time
+	LastAt      time.Time
 	SessionName string
 }
 

@@ -4,8 +4,8 @@ import "time"
 
 // Account 是某个聊天软件里的一个可导出账号。
 type Account struct {
-	Source      string `json:"source"`      // wechat / dingtalk
-	ID          string `json:"id"`          // wxid_xxx / 钉钉 uid
+	Source      string `json:"source"` // wechat / dingtalk
+	ID          string `json:"id"`     // wxid_xxx / 钉钉 uid
 	DisplayName string `json:"displayName,omitempty"`
 	Avatar      string `json:"avatar,omitempty"`
 	// DataDir 是原始数据位置（进程内存反推出的目录），只用于展示与诊断，

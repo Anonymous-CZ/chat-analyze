@@ -69,11 +69,11 @@ type ImportResult struct {
 	LastAt       *time.Time `json:"lastAt,omitempty"`
 
 	// BadLines 是格式化后的坏消息位置，例如「施睿华.txt 第 12 行」。
-	BadLines     []string `json:"badLines,omitempty"`
-	BadLineCount int      `json:"badLineCount"`
-	Files        []string `json:"files,omitempty"`
-	Ignored      []string `json:"ignored,omitempty"`
-	Warnings     []string `json:"warnings,omitempty"`
+	BadLines     []string    `json:"badLines,omitempty"`
+	BadLineCount int         `json:"badLineCount"`
+	Files        []string    `json:"files,omitempty"`
+	Ignored      []string    `json:"ignored,omitempty"`
+	Warnings     []string    `json:"warnings,omitempty"`
 	Synced       index.Stats `json:"synced"`
 }
 

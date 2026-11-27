@@ -53,7 +53,9 @@ if ($WithWeb) {
   $embedDir = Join-Path $root "internal/server/webdist"
   if (-not (Test-Path $webDist)) { throw "未找到 web/dist，前端构建可能失败" }
   New-Item -ItemType Directory -Force -Path $embedDir | Out-Null
-  Get-ChildItem $embedDir -Force | Remove-Item -Recurse -Force
+  # 逐个用 -LiteralPath 删除：部分 PowerShell 7 环境不接受管道传入目录对象，
+  # 直接 Get-ChildItem | Remove-Item 会报「输入对象无法绑定到该命令的任何参数」。
+  Get-ChildItem $embedDir -Force | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
   Copy-Item -Recurse -Force (Join-Path $webDist "*") $embedDir
   Write-Host "    前端产物已同步到 internal/server/webdist" -ForegroundColor DarkGray
 } elseif ($SkipWeb) {

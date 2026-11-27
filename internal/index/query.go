@@ -306,15 +306,15 @@ func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
 
 // Overview 是首页概览统计。
 type Overview struct {
-	Messages     int              `json:"messages"`
-	Sessions     int              `json:"sessions"`
-	Sources      map[string]int   `json:"sources"`
-	FirstAt      time.Time        `json:"firstAt"`
-	LastAt       time.Time        `json:"lastAt"`
-	Monthly      []MonthBucket    `json:"monthly"`
-	Kinds        []KindBucket     `json:"kinds"`
-	TopSessions  []model.Session  `json:"topSessions"`
-	IndexSizeKB  int64            `json:"indexSizeKb"`
+	Messages    int             `json:"messages"`
+	Sessions    int             `json:"sessions"`
+	Sources     map[string]int  `json:"sources"`
+	FirstAt     time.Time       `json:"firstAt"`
+	LastAt      time.Time       `json:"lastAt"`
+	Monthly     []MonthBucket   `json:"monthly"`
+	Kinds       []KindBucket    `json:"kinds"`
+	TopSessions []model.Session `json:"topSessions"`
+	IndexSizeKB int64           `json:"indexSizeKb"`
 }
 
 // MonthBucket 是一个月的消息量。

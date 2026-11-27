@@ -1,2 +1,35 @@
-# Auto detect text files and perform LF normalization
+# 统一换行：源码一律 LF，避免 gofmt / golangci-lint 在 CRLF 工作区误报「File is not properly formatted」。
+# 本机 core.autocrlf=true 时，git 检出会按此文件改回 LF。
 * text=auto
+
+/.gitattributes text eol=lf
+
+*.go text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.mod text eol=lf
+*.sum text eol=lf
+
+# PowerShell 脚本在 Windows 上按 CRLF 更稳
+*.ps1 text eol=crlf
+
+# 二进制：禁止任何行尾转换
+*.exe binary
+*.dll binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.db binary
+*.dat binary
+*.silk binary
+*.zip binary

@@ -20,18 +20,18 @@ const (
 
 // 微信 appmsg 子类型（type=49 时的 appmsg/type）。
 const (
-	AppText        = 1
-	AppMusic       = 3
-	AppLink        = 5
-	AppFile        = 6
-	AppForward     = 19
-	AppMiniProgram = 33
-	AppMiniProgram2 = 36
-	AppRefer       = 57
-	AppLive        = 63
-	AppChannels    = 51
-	AppTransfer    = 2000
-	AppRedPacket   = 2001
+	AppText          = 1
+	AppMusic         = 3
+	AppLink          = 5
+	AppFile          = 6
+	AppForward       = 19
+	AppMiniProgram   = 33
+	AppMiniProgram2  = 36
+	AppRefer         = 57
+	AppLive          = 63
+	AppChannels      = 51
+	AppTransfer      = 2000
+	AppRedPacket     = 2001
 	AppGroupAnnounce = 87
 )
 
