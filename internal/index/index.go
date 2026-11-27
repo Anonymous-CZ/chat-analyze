@@ -325,6 +325,12 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		}
 	}
 
+	// 兼容旧归档：修复前 4.x 导出把不同分片的 local_id 撞成同一个 id，
+	// `insert or replace` 会让后写入的消息覆盖先写入的（界面上直接少消息）。
+	// 这里给重复 id 补一个确定性后缀，保证每条消息都能被看到；
+	// 重新导出后 id 本身已唯一，不会再走这条分支。
+	seenIDs := make(map[string]int, 1024)
+
 	counts := map[string]int{}
 	// last 记录每个会话最新的一条消息，用于回填列表摘要。
 	// 归档里的 session.last_text 经常是空的（来源适配器不一定算），
@@ -349,6 +355,12 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 				}
 			}
 		}
+		baseID := m.ID
+		if n := seenIDs[baseID]; n > 0 {
+			m.ID = fmt.Sprintf("%s#%d", baseID, n+1)
+		}
+		seenIDs[baseID]++
+
 		attachJSON, _ := json.Marshal(m.Attachments)
 		extraJSON, _ := json.Marshal(m.Extra)
 		var quoteSender, quoteText string

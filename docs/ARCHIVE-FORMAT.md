@@ -80,7 +80,8 @@
 
 约定：
 
-- `id` 在 `(source, account)` 内唯一，是增量去重的唯一依据；
+- `id` 在 `(source, account)` 内唯一，是增量去重的唯一依据。微信 4.x 的消息按时间分片
+  存在 `message_N.db`，`local_id` 只在分片内唯一，ID 必须把分片信息带上；
 - `seq` 单调递增，无原生序列时用「秒级时间戳 * 1000 + 序号」；
 - `text` **必须已归一化为纯文本**：XML、appmsg、卡片、引用都要摊平，前端与 AI 不处理私有格式；
 - `quote.text` 同样必须是纯文本：微信的 `refermsg/content` 往往是一整段 `<msg>` XML，

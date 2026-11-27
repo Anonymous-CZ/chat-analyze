@@ -34,16 +34,16 @@ type rawRow struct {
 //
 // 用回调而不是返回切片：单个会话可能有几十万条消息，全部载入内存会 OOM。
 func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error {
-	table, dbs := r.msgTable(sessionID)
-	if len(dbs) == 0 {
+	table, shards := r.msgTable(sessionID)
+	if len(shards) == 0 {
 		return nil
 	}
 	isGroup := strings.HasSuffix(sessionID, "@chatroom")
 
-	for _, db := range dbs {
+	for _, shard := range shards {
 		var lastID int64
 		for {
-			rows, err := db.Query(fmt.Sprintf(
+			rows, err := shard.db.Query(fmt.Sprintf(
 				`select ifnull(m.local_id,0), ifnull(m.sort_seq,0), ifnull(m.server_id,0),
 				        ifnull(m.local_type,0), ifnull(n.user_name,''), ifnull(m.create_time,0),
 				        m.message_content, m.packed_info_data
@@ -65,7 +65,7 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 				n++
 				lastID = rr.localID
 
-				msg := r.wrapMessage(table, sessionID, isGroup, rr)
+				msg := r.wrapMessage(table, shard.name, sessionID, isGroup, rr)
 				if err := fn(msg); err != nil {
 					rows.Close()
 					return err
@@ -84,7 +84,7 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 	return nil
 }
 
-func (r *Reader) wrapMessage(table, talker string, isGroup bool, rr rawRow) model.Message {
+func (r *Reader) wrapMessage(table, shard, talker string, isGroup bool, rr rawRow) model.Message {
 	mainType := int(uint32(rr.localType))
 	subType := int(uint32(uint64(rr.localType) >> 32))
 
@@ -115,7 +115,7 @@ func (r *Reader) wrapMessage(table, talker string, isGroup bool, rr rawRow) mode
 	}
 
 	m := model.Message{
-		ID:         fmt.Sprintf("%s-%d", table, rr.localID),
+		ID:         messageID(table, shard, rr.localID),
 		Source:     "wechat",
 		Account:    r.account,
 		SessionID:  talker,
@@ -137,6 +137,23 @@ func (r *Reader) wrapMessage(table, talker string, isGroup bool, rr rawRow) mode
 		m.Extra["wechat:self"] = "1"
 	}
 	return m
+}
+
+// messageID 生成 (source, account) 内唯一的消息 ID。
+//
+// 4.x 把同一条会话的消息按时间拆到 message_0.db / message_1.db 等多个分片，
+// local_id 只在单个分片内递增。早期只用 table+local_id，跨分片的相同 local_id
+// 会撞成同一条消息：归档里出现重复 id，索引 `insert or replace` 直接吞掉，
+// 表现为「明明导出了 N 条，界面上少了三分之一」。
+//
+// 分片文件名进 ID 后才是真实唯一键；微信把消息迁到新分片时整份归档会被重写，
+// 索引也按账号整段重灌，不会留下旧 ID。
+func messageID(table, shard string, localID int64) string {
+	shard = strings.TrimSuffix(shard, filepath.Ext(shard))
+	if shard == "" {
+		return fmt.Sprintf("%s-%d", table, localID)
+	}
+	return fmt.Sprintf("%s-%s-%d", table, shard, localID)
 }
 
 var (

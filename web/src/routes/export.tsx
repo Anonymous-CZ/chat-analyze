@@ -42,6 +42,7 @@ export function ExportRoute() {
   const [logs, setLogs] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [elevating, setElevating] = useState(false);
+  const [copied, setCopied] = useState(false);
   const sinceRef = useRef(0);
   const logRef = useRef<HTMLDivElement>(null);
 
@@ -147,6 +148,18 @@ export function ExportRoute() {
     }
   };
 
+  // 快照路径很长，让用户复制而不是手抄；非 https/localhost 下 clipboard 可能被拒，忽略即可。
+  const copySnapshotPath = async () => {
+    if (!snap?.dest) return;
+    try {
+      await navigator.clipboard.writeText(snap.dest);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      console.error("复制快照路径失败", e);
+    }
+  };
+
   const elevate = async () => {
     setElevating(true);
     setErr("");
@@ -223,7 +236,8 @@ export function ExportRoute() {
 
         {scope === "sessions" ? (
           <p className="mb-2 text-micro text-tertiary">
-            按会话导出一次只能选一个账号；片段写进独立快照目录，不覆盖主归档，也不并入索引。
+            一次只能选一个账号；会话清单来自上次归档，导出时会重新读取最新数据；
+            片段写进独立快照目录，不覆盖主归档，也不并入索引。
           </p>
         ) : null}
 
@@ -309,7 +323,8 @@ export function ExportRoute() {
                   ? `导出 ${pickedSessions.length} 个会话`
                   : `开始导出（${picked.length}）`}
               </Button>
-              {snap && !snap.running && snap.total > 0 ? (
+              {/* 片段快照不在当前实例的数据根里，点「查看数据」只会看到未更新的主归档。 */}
+              {snap && !snap.running && snap.total > 0 && !snap.partial ? (
                 <Button variant="secondary" size="md" onClick={() => navigate("overview")}>
                   查看数据
                 </Button>
@@ -355,10 +370,22 @@ export function ExportRoute() {
 
           {!snap.running && snap.partial ? (
             <div className="mt-3 rounded-md border border-line bg-inset px-3 py-2">
-              <div className="text-micro text-tertiary">片段快照位置（主归档未改动）</div>
+              <div className="flex items-center gap-2">
+                <span className="text-micro text-tertiary">
+                  片段快照位置（当前界面显示的仍是主归档，不包含它）
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto"
+                  onClick={copySnapshotPath}
+                >
+                  {copied ? "已复制" : "复制路径"}
+                </Button>
+              </div>
               <div className="mt-1 break-all font-mono text-micro text-secondary">{snap.dest}</div>
               <div className="mt-1 text-micro text-tertiary">
-                用 <code>chat-analyze.exe up -data 该目录</code> 打开这份快照。
+                用 <code>chat-analyze.exe up -data 该目录</code> 新开一个窗口查看这份快照。
               </div>
             </div>
           ) : null}

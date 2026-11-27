@@ -30,7 +30,9 @@ type Reader struct {
 
 	session *sql.DB
 	contact *sql.DB
-	msgDBs  []*sql.DB
+	// msgShards 是 message_0.db / message_1.db …：4.x 会把同一张 Msg_ 表
+	// 按时间拆到多个库里，local_id 只在单个分片内唯一。
+	msgShards []msgShard
 
 	self model.Member
 
@@ -97,7 +99,7 @@ func OpenData(root, dbStorage string) (*Reader, error) {
 		if err != nil {
 			continue
 		}
-		r.msgDBs = append(r.msgDBs, db)
+		r.msgShards = append(r.msgShards, msgShard{db: db, name: name})
 	}
 
 	r.self = r.resolveSelf()
@@ -119,8 +121,8 @@ func openDB(path string) (*sql.DB, error) {
 
 // Close 释放全部句柄。
 func (r *Reader) Close() error {
-	for _, db := range r.msgDBs {
-		_ = db.Close()
+	for _, shard := range r.msgShards {
+		_ = shard.db.Close()
 	}
 	if r.contact != nil {
 		_ = r.contact.Close()
@@ -390,18 +392,24 @@ func (r *Reader) Members(roomID string) ([]model.Member, error) {
 	return out, rows.Err()
 }
 
+// msgShard 是一个消息库分片。name 会进消息 ID：local_id 只在分片内唯一。
+type msgShard struct {
+	db   *sql.DB
+	name string
+}
+
 // msgTable 定位会话的消息表及其所在分片。
-func (r *Reader) msgTable(userName string) (string, []*sql.DB) {
+func (r *Reader) msgTable(userName string) (string, []msgShard) {
 	sum := md5.Sum([]byte(userName))
 	table := "Msg_" + hex.EncodeToString(sum[:])
-	var hits []*sql.DB
-	for _, db := range r.msgDBs {
+	var hits []msgShard
+	for _, shard := range r.msgShards {
 		var cnt int
-		if err := db.QueryRow(`select count(*) from sqlite_master where type='table' and name=?;`, table).Scan(&cnt); err != nil {
+		if err := shard.db.QueryRow(`select count(*) from sqlite_master where type='table' and name=?;`, table).Scan(&cnt); err != nil {
 			continue
 		}
 		if cnt > 0 {
-			hits = append(hits, db)
+			hits = append(hits, shard)
 		}
 	}
 	return table, hits
