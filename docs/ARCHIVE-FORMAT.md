@@ -83,6 +83,8 @@
 - `id` 在 `(source, account)` 内唯一，是增量去重的唯一依据；
 - `seq` 单调递增，无原生序列时用「秒级时间戳 * 1000 + 序号」；
 - `text` **必须已归一化为纯文本**：XML、appmsg、卡片、引用都要摊平，前端与 AI 不处理私有格式；
+- `quote.text` 同样必须是纯文本：微信的 `refermsg/content` 往往是一整段 `<msg>` XML，
+  适配器必须取 `appmsg/title`、`des` 或类型占位符（见 `wxmsg.QuoteText`），不得原样落盘；
 - `attachments[].path` 必须是归档内相对 POSIX 路径，禁止绝对路径与 `..`（写入和读取两侧都校验）；
 - `extra` 的键必须带来源前缀（`wechat:` / `dingtalk:`），避免不同来源互相污染；
 - 微信 4.x 图片在「稍后按需转码」模式下以 `.wxgf` 落档（`type` 仍是 `image`）：

@@ -223,7 +223,7 @@ func (x *Index) scanMessages(query string, args ...any) ([]model.Message, error)
 			_ = json.Unmarshal([]byte(extraJSON), &m.Extra)
 		}
 		if quoteSender != "" || quoteText != "" {
-			m.Quote = &model.Quote{Sender: quoteSender, Text: quoteText}
+			m.Quote = &model.Quote{Sender: quoteSender, Text: cleanQuoteText(quoteText)}
 		}
 		out = append(out, m)
 	}
@@ -298,6 +298,9 @@ func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
 		m.SentAt = fromMillis(sentAt)
 		if attachJSON != "" && attachJSON != "null" {
 			_ = json.Unmarshal([]byte(attachJSON), &m.Attachments)
+		}
+		if quoteSender != "" || quoteText != "" {
+			m.Quote = &model.Quote{Sender: quoteSender, Text: cleanQuoteText(quoteText)}
 		}
 		out = append(out, Hit{Message: m, SessionName: sessionName, Source: m.Source})
 	}

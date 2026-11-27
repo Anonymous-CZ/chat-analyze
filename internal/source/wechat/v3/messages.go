@@ -255,10 +255,14 @@ func parseAppMsg(m *model.Message, doc *wxmsg.Node) {
 		m.Text = strings.TrimSpace(strings.Join(nonEmpty(title, des), "\n"))
 		m.Extra["wechat:url"] = url
 	case model.KindQuote:
+		// 同 4.x：refermsg/content 通常是 XML，不能原样展示。
 		m.Text = title
+		if m.Text == "" {
+			m.Text = des
+		}
 		m.Quote = &model.Quote{
 			Sender: doc.Val("/msg/appmsg/refermsg/displayname"),
-			Text:   doc.Val("/msg/appmsg/refermsg/content"),
+			Text:   wxmsg.QuoteText(doc.Val("/msg/appmsg/refermsg/content")),
 		}
 	case model.KindTransfer:
 		m.Text = doc.Val("/msg/appmsg/wcpayinfo/feedesc")

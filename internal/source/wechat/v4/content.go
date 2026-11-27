@@ -191,13 +191,15 @@ func parseAppMsg(m *model.Message, doc *wxmsg.Node, month string, r *Reader) {
 		}
 
 	case wxmsg.AppRefer:
+		// title 是「自己写的那句话」；被引用的内容是一段独立的 <msg> XML，
+		// 必须归一化成纯文本，否则界面会直接显示一串标签。
 		m.Text = title
 		if m.Text == "" {
-			m.Text = doc.Val("/msg/appmsg/refermsg/content")
+			m.Text = des
 		}
 		m.Quote = &model.Quote{
 			Sender: doc.Val("/msg/appmsg/refermsg/displayname"),
-			Text:   doc.Val("/msg/appmsg/refermsg/content"),
+			Text:   wxmsg.QuoteText(doc.Val("/msg/appmsg/refermsg/content")),
 		}
 		if svr, err := strconv.ParseInt(doc.Val("/msg/appmsg/refermsg/svrid"), 10, 64); err == nil && svr > 0 {
 			m.Quote.MessageID = fmt.Sprintf("%d", svr)

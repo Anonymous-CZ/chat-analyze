@@ -212,6 +212,8 @@ go test -tags sqlite_fts5 ./internal/...
 ### 踩过的坑（容易复发）
 
 - 附件 `Path` 不能留空表示「只有 URL」，会被 `SafeRel` 判为非法路径导致**整个会话导出失败**；改为写 `remote/<md5>.url` 占位。
+- 引用消息的 `refermsg/content` 是**整段 `<msg>` XML**（还可能引用套引用），必须用 `wxmsg.QuoteText`
+  摊平成纯文本；直接落盘会让界面显示一串标签（旧归档读取时由索引层兜底清理）。
 - 钉钉判断自己发言用 `senderId == selfUID`；`creatorType` 是「创建者类型」不是「是否本人」。
 - 钉钉 `3100` 是**引用消息**，不是富文本图片，否则引用内容与图下文字全丢。
 - `sum()` 直接 Scan 到 int，空表返回 NULL 会让 `/api/stickers` 500；必须 `ifnull(...,0)`。
