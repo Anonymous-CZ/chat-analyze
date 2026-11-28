@@ -78,8 +78,18 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		Extra:      map[string]string{"wechat:kind": map[bool]string{true: "v4", false: "v3"}[isV4]},
 	}
 
+	// 按会话导出走「合并」：旧归档里的其它会话原样保留，只替换选中的这几个。
+	merge := len(o.Sessions) > 0
+	if merge {
+		// 只覆盖了部分会话，不能声称「全量覆盖了旧数据」。
+		manifest.Full = false
+	}
+
 	target := filepath.Join(dst, "wechat", safeName(acc.ID))
-	w, err := archive.NewWriter(target, manifest)
+	w, err := archive.NewMergeWriter(target, manifest, archive.MergeOptions{
+		Enabled:         merge,
+		ReplaceSessions: sessionSet(o.Sessions),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -90,13 +100,12 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		w.Abort()
 		return nil, fmt.Errorf("读取会话列表失败: %w", err)
 	}
-	if len(o.Sessions) > 0 {
+	if merge {
 		sessions, err = filterSessions(sessions, o.Sessions)
 		if err != nil {
 			w.Abort()
 			return nil, err
 		}
-		manifest.Extra["partial"] = "1"
 	}
 
 	// 会话与成员先落盘：即使消息阶段中断，已导出的部分仍可浏览。
@@ -464,6 +473,17 @@ func filterSessions(sessions []model.Session, want []string) ([]model.Session, e
 		return nil, errors.New("选中的会话都不存在，请重新检测后再试")
 	}
 	return out, nil
+}
+
+// sessionSet 把勾选的会话 ID 转成集合，供合并写入替换旧会话。
+func sessionSet(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // keyHex 仅用于诊断输出，绝不打印完整密钥。

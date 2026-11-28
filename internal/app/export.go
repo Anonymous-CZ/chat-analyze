@@ -171,10 +171,10 @@ func (s *Service) StartExport(req ExportRequest) error {
 		s.job.mu.Unlock()
 		return fmt.Errorf("无法创建导出目录 %s: %w", dest, err)
 	}
-	if partial {
-		// 片段快照必须是独立目录：archive.Writer 会整份替换目标账号目录，
-		// 直接写进数据根会把整账号归档（以及其它会话）覆盖掉。
-		// 这里只定路径、不建目录：导出失败时不留一个空的 partial-* 目录。
+	// 导出到当前数据根 = 合并进主归档（只替换勾选的会话）；
+	// 导出到别处没有可合并的旧归档，写成独立快照，避免误覆盖别人的归档。
+	snapshot := partial && !SamePath(dest, s.cfg.DataRoot)
+	if snapshot {
 		dest = filepath.Join(dest, "partial-"+time.Now().Format("20060102-150405"))
 	}
 
@@ -185,11 +185,11 @@ func (s *Service) StartExport(req ExportRequest) error {
 	s.job.nextID = 0
 	s.job.snap = ExportSnapshot{
 		Running: true, Dest: dest, Total: len(req.Accounts), StartedAt: time.Now(),
-		Partial: partial,
+		Partial: snapshot,
 	}
 	s.job.mu.Unlock()
 
-	go s.runExport(ctx, req, dest)
+	go s.runExport(ctx, req, dest, snapshot)
 	return nil
 }
 
@@ -263,9 +263,7 @@ func (s *Service) emit(kind, account, text string, p model.Progress) {
 	}
 }
 
-func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string) {
-	partial := len(req.Sessions) > 0
-
+func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string, snapshot bool) {
 	defer func() {
 		s.job.mu.Lock()
 		s.job.running = false
@@ -278,9 +276,8 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 
 		s.emit("done", "", fmt.Sprintf("导出结束：成功 %d / 失败 %d", snap.Done, snap.Failed), model.Progress{Phase: "done"})
 
-		if partial {
-			// 片段快照不并入索引：index.Sync 以账号为单位整段重灌，
-			// 并入会把其它会话当成「已删除」清掉。
+		if snapshot {
+			// 导出到别的目录时没有可合并的旧归档，产物是独立快照，不能并入索引。
 			s.emit("log", "", "片段快照："+dest, model.Progress{Phase: "partial"})
 			s.emit("log", "", "主归档与索引未改动；用 chat-analyze.exe up -data "+dest+" 打开这份快照",
 				model.Progress{Phase: "partial"})
@@ -389,6 +386,10 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string)
 		s.job.mu.Unlock()
 		msg := fmt.Sprintf("完成：%d 个会话 / %d 条消息 / %d 个附件",
 			manifest.Sessions, manifest.Messages, manifest.Attachments)
+		if len(req.Sessions) > 0 && !snapshot {
+			msg = fmt.Sprintf("合并完成：本次更新 %d 个会话，其它会话保持不变；归档共 %d 个会话 / %d 条消息 / %d 个附件",
+				len(req.Sessions), manifest.Sessions, manifest.Messages, manifest.Attachments)
+		}
 		if v := manifest.Extra["wechat:mediaDeferred"]; v != "" {
 			msg += fmt.Sprintf("；%s 张图未转码（查看时按需转码）", v)
 		}
@@ -422,11 +423,11 @@ func splitKey(key string) (string, string, bool) {
 	return "", "", false
 }
 
-// samePath 比较两个目录是否指向同一位置。
+// SamePath 比较两个目录是否指向同一位置。
 //
 // 必须转绝对路径再比：接口可能传 ".\dist\data" 这样的相对路径，
 // 而数据根是启动时算好的绝对路径，直接字符串比较会误判成「不同目录」。
-func samePath(a, b string) bool {
+func SamePath(a, b string) bool {
 	absA, errA := filepath.Abs(a)
 	absB, errB := filepath.Abs(b)
 	if errA != nil || errB != nil {
@@ -441,7 +442,7 @@ func samePath(a, b string) bool {
 // 前提：导出目录就是当前数据根。若用户导到别处，索引里没有那批消息，
 // 扫描只会得到 0 —— 与其让人误解为「没表情」，不如明确说明。
 func (s *Service) fetchStickersAfterExport(dest string) {
-	if !samePath(dest, s.cfg.DataRoot) {
+	if !SamePath(dest, s.cfg.DataRoot) {
 		s.emit("log", "", "导出目录不是当前数据根，已跳过表情下载（用 -data 指向该目录后再扫描）",
 			model.Progress{Phase: "stickers"})
 		return

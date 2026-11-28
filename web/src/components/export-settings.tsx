@@ -25,11 +25,14 @@ export function ExportSettings({
   value,
   running,
   sessionsMode,
+  mergeMode,
   onChange,
 }: {
   value: ExportOptionsState;
   running: boolean;
   sessionsMode: boolean;
+  /** 按会话导出且保存位置就是当前数据根：合并进主归档，而不是写快照 */
+  mergeMode: boolean;
   onChange: (patch: Partial<ExportOptionsState>) => void;
 }) {
   const speedHint = SPEEDS.find((s) => s.key === value.speed)?.hint ?? "";
@@ -46,7 +49,9 @@ export function ExportSettings({
         />
         <span className="text-micro text-tertiary">
           {sessionsMode
-            ? "片段会写到该目录下的 partial-<时间戳>/ 子目录，不会覆盖主归档。"
+            ? mergeMode
+              ? "勾选的会话会合并进当前数据根并更新索引，其它会话保持原样。"
+              : "保存位置不是当前数据根：会写到 partial-<时间戳>/ 子目录，不并入索引。"
             : "建议放在空间充足的非系统盘；导出后可以用 -data 指向这里启动。"}
         </span>
       </label>
@@ -69,12 +74,12 @@ export function ExportSettings({
         <Toggle
           label="同时下载表情包"
           hint={
-            sessionsMode
-              ? "按会话导出不抓表情：快照目录不会被索引，扫描不到那批消息"
+            sessionsMode && !mergeMode
+              ? "快照目录不会被索引，扫描不到那批消息，导出到别处时不抓表情"
               : "表情图的地址有时效，导出后立刻抓才抓得到；会多花两三分钟"
           }
-          checked={sessionsMode ? false : value.withStickers}
-          disabled={running || sessionsMode}
+          checked={sessionsMode && !mergeMode ? false : value.withStickers}
+          disabled={running || (sessionsMode && !mergeMode)}
           onChange={(v) => onChange({ withStickers: v })}
         />
       </div>
@@ -114,6 +119,7 @@ export function ExportSettings({
         speed={value.speed}
         deferImages={value.deferImages}
         sessionsMode={sessionsMode}
+        mergeMode={mergeMode}
       />
     </Panel>
   );

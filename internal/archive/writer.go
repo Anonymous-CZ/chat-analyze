@@ -145,26 +145,15 @@ func (w *Writer) CopyAttachment(src, dest string) error {
 	if !strings.HasPrefix(path.Clean(filepath.ToSlash(dest)), attachmentsDN+"/") {
 		return fmt.Errorf("附件必须放在 %s/ 下: %q", attachmentsDN, dest)
 	}
-	full := filepath.Join(w.tmp, filepath.FromSlash(dest))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return err
-	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-
-	out, err := os.Create(full)
-	if err != nil {
+	return w.writeFileAtomic(dest, func(out *os.File) error {
+		_, err := io.Copy(out, in)
 		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(full)
-		return err
-	}
-	return out.Close()
+	})
 }
 
 // WriteAttachmentBytes 直接用字节写入附件（媒体转码产物走这条路）。
@@ -172,11 +161,42 @@ func (w *Writer) WriteAttachmentBytes(dest string, data []byte) error {
 	if err := SafeRel(dest); err != nil {
 		return err
 	}
+	return w.writeFileAtomic(dest, func(out *os.File) error {
+		_, err := out.Write(data)
+		return err
+	})
+}
+
+// writeFileAtomic 先写同目录临时文件，再改名覆盖目标。
+//
+// 合并导出会把旧附件硬链接进新目录：直接 os.Create / os.WriteFile 会截断共享的
+// inode，中途失败回滚时旧归档里的附件也会被写坏。改名只替换目录项，
+// 旧归档那一份仍然完整；顺带也让单个附件的写入具备原子性。
+func (w *Writer) writeFileAtomic(dest string, fill func(*os.File) error) error {
 	full := filepath.Join(w.tmp, filepath.FromSlash(dest))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+	dir := filepath.Dir(full)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(full, data, 0o644)
+	tmp, err := os.CreateTemp(dir, filepath.Base(full)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if err := fill(tmp); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, full); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // Dir 返回临时目录，适配器需要自行落盘时可使用。

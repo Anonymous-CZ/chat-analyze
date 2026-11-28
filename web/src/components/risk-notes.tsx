@@ -8,10 +8,13 @@ export function RiskNotes({
   speed,
   deferImages,
   sessionsMode,
+  mergeMode,
 }: {
   speed: "safe" | "balanced" | "max";
   deferImages: boolean;
   sessionsMode: boolean;
+  /** 按会话导出且写回当前数据根：合并而不是写快照 */
+  mergeMode: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -53,7 +56,7 @@ export function RiskNotes({
               取消或崩溃后可能残留聊天记录明文临时目录。
             </li>
             <li className={cn(sessionsMode && hot)}>
-              {sessionsMode
+              {sessionsMode && !mergeMode
                 ? "片段快照与主归档并存：同一批附件会重复占一份磁盘空间。"
                 : "归档附件与原文件各占一份空间；图片转成 JPEG 后体积会变化。"}
             </li>
@@ -67,10 +70,12 @@ export function RiskNotes({
         <section>
           <h3 className="mb-1.5 text-micro uppercase tracking-wide text-tertiary">数据与行为</h3>
           <ul className="space-y-1.5 text-micro leading-relaxed text-secondary">
-            <li className={cn(sessionsMode && hot)}>
-              {sessionsMode
+            <li className={cn(sessionsMode && !mergeMode && hot)}>
+              {sessionsMode && !mergeMode
                 ? "片段快照独立存放，不并入主索引；主归档与检索结果不受影响，也不会因此变新。"
-                : "导出完成后会自动重建该账号索引；期间界面查询读的是旧快照，不会看到半份数据。"}
+                : mergeMode
+                  ? "合并导出只替换勾选的会话：这些会话在归档里的旧消息会被本次结果整段替换，其它会话保持原样、也不会被更新。"
+                  : "导出完成后会自动重建该账号索引；期间界面查询读的是旧快照，不会看到半份数据。"}
             </li>
             <li>
               取消或崩溃会丢弃本次临时目录，已写入的账号保留上一次可用版本；

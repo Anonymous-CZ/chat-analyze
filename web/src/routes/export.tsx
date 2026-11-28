@@ -48,6 +48,8 @@ export function ExportRoute() {
 
   const accounts = list.data?.accounts ?? [];
   const running = snap?.running ?? false;
+  // 导出到当前数据根 = 合并进主归档；改到别的目录才是独立快照。
+  const mergeMode = scope === "sessions" && samePathLike(opts.dest, env.data?.dataRoot ?? "");
 
   // 账号只有一两个时，光用 done/total 会让进度条长时间停在同一格；
   // 把当前账号的会话进度折算进来，进度条才会跟着「一个个聊天」推进。
@@ -137,7 +139,7 @@ export function ExportRoute() {
         dest: opts.dest,
         full: opts.full,
         withMedia: opts.withMedia,
-        downloadStickers: scope === "sessions" ? false : opts.withStickers,
+        downloadStickers: opts.withStickers,
         sessions: scope === "sessions" ? pickedSessions : undefined,
         speed: opts.speed,
         deferImages: opts.deferImages,
@@ -176,8 +178,8 @@ export function ExportRoute() {
     <div className="mx-auto max-w-[900px] px-6 py-6">
       <h1 className="text-display text-primary">导出聊天记录</h1>
       <p className="mt-1 text-small text-secondary">
-        勾选账号（或按会话挑选）后点开始。整账号导出完成后索引会自动更新；
-        片段快照写到独立目录，不会改动主归档。
+        勾选账号（或按会话挑选）后点开始。导出到当前数据根时，完成后会自动更新索引；
+        只有把保存位置改到别的目录，才会写成独立片段快照。
       </p>
 
       {env.data && !env.data.admin ? (
@@ -236,8 +238,10 @@ export function ExportRoute() {
 
         {scope === "sessions" ? (
           <p className="mb-2 text-micro text-tertiary">
-            一次只能选一个账号；会话清单来自上次归档，导出时会重新读取最新数据；
-            片段写进独立快照目录，不覆盖主归档，也不并入索引。
+            一次只能选一个账号；会话清单来自上次归档，导出时会重新读取最新数据。
+            {mergeMode
+              ? "勾选的会话会整段替换主归档里的对应会话，其它会话保持不变，完成后自动更新索引。"
+              : "保存位置不是当前数据根：会写成独立片段快照，不并入索引。"}
           </p>
         ) : null}
 
@@ -291,6 +295,7 @@ export function ExportRoute() {
         value={opts}
         running={running}
         sessionsMode={scope === "sessions"}
+        mergeMode={mergeMode}
         onChange={patchOpts}
       />
 
@@ -399,6 +404,15 @@ export function ExportRoute() {
       </p>
     </div>
   );
+}
+
+// samePathLike 只是给界面提示用：把分隔符和末尾斜杠归一后比较，
+// 不追求与后端 SamePath 完全一致（真正的判定在后端做）。
+function samePathLike(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  const left = norm(a);
+  return left !== "" && left === norm(b);
 }
 
 function AccountRow({
