@@ -18,6 +18,8 @@ interface FormState {
   /** 字符串便于输入框留空；提交时 0 表示未知 */
   contextWindow: string;
   reasoning: string;
+  /** 每分钟请求上限，空 = 不限 */
+  rpm: string;
 }
 
 const emptyForm: FormState = {
@@ -28,6 +30,7 @@ const emptyForm: FormState = {
   apiKey: "",
   contextWindow: "",
   reasoning: "",
+  rpm: "",
 };
 
 interface Note {
@@ -79,6 +82,7 @@ export function SettingsRoute() {
           apiKey: form.apiKey,
           contextWindow: Number(form.contextWindow) || 0,
           reasoning: form.reasoning,
+          rpm: Number(form.rpm) || 0,
         },
         form.id || undefined,
       ),
@@ -204,6 +208,7 @@ export function SettingsRoute() {
       apiKey: "",
       contextWindow: m.contextWindow ? String(m.contextWindow) : "",
       reasoning: m.reasoning ?? "",
+      rpm: m.rpm ? String(m.rpm) : "",
     });
     setPresetLabel("");
     setModelOptions([]);
@@ -248,6 +253,7 @@ export function SettingsRoute() {
                     {m.keyHint ? ` · ${m.keyHint}` : ""}
                     {m.contextWindow > 0 ? ` · ${formatWindow(m.contextWindow)}` : ""}
                     {m.reasoning ? ` · 思考:${m.reasoning}` : ""}
+                    {m.rpm ? ` · ${m.rpm} RPM` : ""}
                   </div>
                   {tested[m.id] ? (
                     <div
@@ -397,6 +403,14 @@ export function SettingsRoute() {
                   setForm({ ...form, contextWindow: e.target.value.replace(/[^\d]/g, "") })
                 }
                 placeholder="128000"
+              />
+            </Field>
+            <Field label="请求频率（RPM）" hint="每分钟最多发几次请求；留空或 0 表示不限">
+              <Input
+                inputMode="numeric"
+                value={form.rpm}
+                onChange={(e) => setForm({ ...form, rpm: e.target.value.replace(/[^\d]/g, "") })}
+                placeholder="例如 20"
               />
             </Field>
             <Field label="思考强度" hint="仅对支持 reasoning_effort 的服务商生效">

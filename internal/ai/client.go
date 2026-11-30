@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -139,28 +140,73 @@ func (c *Client) Stream(ctx context.Context, msgs []Message, tools []Tool, onTex
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
+	var lastErr error
+	for attempt := 0; attempt <= maxRateLimitRetries; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		if c.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		}
 
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("请求模型服务失败: %w", err)
-	}
-	defer resp.Body.Close()
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("请求模型服务失败: %w", err)
+		}
 
-	if resp.StatusCode >= 400 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
-		return nil, fmt.Errorf("模型服务返回 %d: %s", resp.StatusCode, summarizeError(raw))
-	}
+		// 429 基本是服务商的 RPM/TPM 限流：按 Retry-After 等一会儿再试。
+		// 深度检索一次分析会连发多个请求，直接报错等于让用户白等半程。
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
+			delay := retryAfter(resp, 5*time.Second)
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			resp.Body.Close()
+			lastErr = fmt.Errorf("模型服务限流（429）：%s", summarizeError(raw))
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			}
+			continue
+		}
 
-	return parseSSE(resp.Body, onText)
+		if resp.StatusCode >= 400 {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+			resp.Body.Close()
+			return nil, fmt.Errorf("模型服务返回 %d: %s", resp.StatusCode, summarizeError(raw))
+		}
+
+		reply, err := parseSSE(resp.Body, onText)
+		resp.Body.Close()
+		return reply, err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("模型服务持续限流（429），已放弃重试")
+	}
+	return nil, lastErr
+}
+
+// maxRateLimitRetries 是 429 的最大重试次数（总共请求 1+2 次）。
+const maxRateLimitRetries = 2
+
+// retryAfter 优先读服务商给的 Retry-After，缺失时退回 fallback；上限 30 秒，
+// 避免异常的响应头把界面卡死。
+func retryAfter(resp *http.Response, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			d := time.Duration(n) * time.Second
+			if d > 30*time.Second {
+				return 30 * time.Second
+			}
+			return d
+		}
+	}
+	return fallback
 }
 
 func summarizeError(raw []byte) string {

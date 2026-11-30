@@ -156,6 +156,9 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 			}
 		}()
 		vision := func(ctx context.Context, prompt string, images []ai.ImagePart) (string, error) {
+			if err := store.WaitTurn(ctx, model.ID); err != nil {
+				return "", err
+			}
 			return client.Vision(ctx, prompt, images)
 		}
 		ok, err := s.stickers.Classify(context.Background(), items, vision, model.Name, 4,

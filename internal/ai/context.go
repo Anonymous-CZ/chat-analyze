@@ -9,6 +9,23 @@ import (
 	"github.com/chenz/chat-analyze/internal/model"
 )
 
+// Include 控制哪些非文本消息纳入上下文。
+//
+// 未开启的类别整条丢弃：图片/表情/视频/文件/语音本身没有文字，
+// 对模型来说只是占位符，不感兴趣的类别留着只会白占预算。
+type Include struct {
+	Image bool `json:"image"`
+	Emoji bool `json:"emoji"`
+	Video bool `json:"video"`
+	File  bool `json:"file"`
+	Voice bool `json:"voice"`
+}
+
+// AllInclude 返回「五类都纳入」的默认值。
+func AllInclude() Include {
+	return Include{Image: true, Emoji: true, Video: true, File: true, Voice: true}
+}
+
 // ContextOptions 控制一次上下文构建。
 type ContextOptions struct {
 	Source    string
@@ -21,10 +38,10 @@ type ContextOptions struct {
 	// BudgetChars 是正文预算（字符数）。实际值取该值与「模型窗口 × 0.6」的较小者。
 	BudgetChars int
 	ModelWindow int
-	// Compress 为 true 时合并同一人连续消息，覆盖更长时间但损失细节。
+	// Compress 为 true 时合并同一人 3 分钟内的连发，覆盖更长时间但损失细节。
 	Compress bool
-	// IncludeMedia 为 true 时把附件以占位文字形式纳入。
-	IncludeMedia bool
+	// Include 控制哪些非文本消息纳入上下文。
+	Include Include
 	// Extra 是用户的附加要求，直接追加到 prompt 末尾。
 	Extra string
 	// DescribeSticker 可选：把一条表情消息翻译成「表情：狗头保命」。
@@ -85,28 +102,23 @@ func BuildContext(idx *index.Index, o ContextOptions) (Context, error) {
 	}
 
 	// 从后往前挑选，直到预算用尽。
-	type line struct {
-		at   time.Time
-		text string
-	}
-	var picked []line
+	var picked []piece
 	used := 0
 	omitted := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
-		text := renderMessage(m, o.IncludeMedia, o.DescribeSticker)
-		if text == "" {
+		body, ok := renderBody(m, o.Include, o.DescribeSticker)
+		if !ok {
 			continue
 		}
-		if o.Compress && len(picked) > 0 && strings.HasPrefix(text, "…") {
-			continue
-		}
-		if used+len([]rune(text)) > budget {
+		who := senderOf(m)
+		line := formatLine(m.SentAt, who, body)
+		if used+len([]rune(line)) > budget {
 			omitted = i + 1
 			break
 		}
-		picked = append(picked, line{at: m.SentAt, text: text})
-		used += len([]rune(text))
+		picked = append(picked, piece{at: m.SentAt, who: who, body: body})
+		used += len([]rune(line))
 	}
 	if len(picked) == 0 {
 		return out, fmt.Errorf("预算过小，无法纳入任何消息")
@@ -116,31 +128,57 @@ func BuildContext(idx *index.Index, o ContextOptions) (Context, error) {
 	for i, j := 0, len(picked)-1; i < j; i, j = i+1, j-1 {
 		picked[i], picked[j] = picked[j], picked[i]
 	}
+	if o.Compress {
+		picked = mergeConsecutive(picked, 3*time.Minute)
+	}
 
 	var sb strings.Builder
-	for _, l := range picked {
-		sb.WriteString(l.text)
+	for _, p := range picked {
+		sb.WriteString(formatLine(p.at, p.who, p.body))
 		sb.WriteString("\n")
 	}
 
 	out.Messages = len(picked)
 	out.Omitted = omitted
-	out.Chars = used
+	out.Chars = len([]rune(sb.String()))
 	out.FirstAt = picked[0].at
 	out.LastAt = picked[len(picked)-1].at
 	out.System = systemPrompt()
-	out.User = userPrompt(out.SessionName, picked[0].at, picked[len(picked)-1].at, sb.String(), o.Extra)
+	out.User = userPrompt(out.SessionName, out.FirstAt, out.LastAt, sb.String(), o.Extra)
 	return out, nil
 }
 
-func renderMessage(m model.Message, includeMedia bool, describe func(model.Message) string) string {
-	ts := m.SentAt.Format("2006-01-02 15:04")
-	who := m.SenderName
-	if who == "" {
-		who = m.SenderID
+// piece 是一条已渲染的消息片段；压缩模式会把同人连发的 body 拼在一起。
+type piece struct {
+	at   time.Time
+	who  string
+	body string
+}
+
+// mergeConsecutive 合并同一人 gap 内的连续发言。
+//
+// 聊天里一句话拆成好几条很常见，逐条送进模型既浪费预算又难读；
+// 合并后时间取该段第一条，body 用 ⏎ 分隔。
+func mergeConsecutive(in []piece, gap time.Duration) []piece {
+	if len(in) < 2 {
+		return in
 	}
-	if m.IsSelf {
-		who = "我"
+	out := make([]piece, 0, len(in))
+	out = append(out, in[0])
+	for _, p := range in[1:] {
+		last := &out[len(out)-1]
+		if p.who == last.who && p.at.Sub(last.at) <= gap {
+			last.body += " ⏎ " + p.body
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func renderBody(m model.Message, inc Include, describe func(model.Message) string) (string, bool) {
+	if !kindIncluded(m.Kind, inc) {
+		return "", false
 	}
 	body := m.Text
 	// 语音消息正文为空，但本地库若存了微信的转写，就把它当内容交给模型。
@@ -157,18 +195,46 @@ func renderMessage(m model.Message, includeMedia bool, describe func(model.Messa
 	}
 
 	if body == "" {
-		if !includeMedia {
-			return ""
-		}
 		body = m.Kind.Placeholder()
 	}
 	if m.Quote != nil && m.Quote.Text != "" {
 		body = fmt.Sprintf("（引用 %s：%s）%s", m.Quote.Sender, truncate(m.Quote.Text, 80), body)
 	}
-	if len(m.Attachments) > 0 && includeMedia {
+	if len(m.Attachments) > 0 {
 		body += fmt.Sprintf(" [附件 %d 个]", len(m.Attachments))
 	}
-	return fmt.Sprintf("[%s] %s：%s", ts, who, body)
+	return body, true
+}
+
+// kindIncluded 判断某类消息是否纳入上下文；文本类消息永远纳入。
+func kindIncluded(k model.Kind, inc Include) bool {
+	switch k {
+	case model.KindImage:
+		return inc.Image
+	case model.KindSticker:
+		return inc.Emoji
+	case model.KindVideo:
+		return inc.Video
+	case model.KindFile:
+		return inc.File
+	case model.KindVoice:
+		return inc.Voice
+	}
+	return true
+}
+
+func senderOf(m model.Message) string {
+	if m.IsSelf {
+		return "我"
+	}
+	if m.SenderName != "" {
+		return m.SenderName
+	}
+	return m.SenderID
+}
+
+func formatLine(at time.Time, who, body string) string {
+	return fmt.Sprintf("[%s] %s：%s", at.Format("2006-01-02 15:04"), who, body)
 }
 
 func truncate(s string, n int) string {

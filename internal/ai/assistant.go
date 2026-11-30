@@ -56,10 +56,11 @@ type AnalyzeRequest struct {
 	From int64 `json:"from"`
 	To   int64 `json:"to"`
 
-	BudgetChars  int    `json:"budgetChars"`
-	Compress     bool   `json:"compress"`
-	IncludeMedia bool   `json:"includeMedia"`
-	Question     string `json:"question"`
+	BudgetChars int    `json:"budgetChars"`
+	Compress    bool   `json:"compress"`
+	Question    string `json:"question"`
+	// Include 为 nil 时按「五类都纳入」处理（兼容不传该字段的旧客户端）。
+	Include *Include `json:"include"`
 }
 
 // Event 是回流给前端的一条事件（由 server 写成 SSE）。
@@ -106,20 +107,28 @@ func (a *Assistant) Analyze(ctx context.Context, req AnalyzeRequest, emit func(E
 	}})
 
 	if mode == ModeAgent {
-		return a.runAgent(ctx, client, req, emit)
+		return a.runAgent(ctx, client, req, model.ID, emit)
 	}
-	return a.runContext(ctx, client, req, emit)
+	return a.runContext(ctx, client, req, model.ID, emit)
 }
 
-func (a *Assistant) runContext(ctx context.Context, client *Client, req AnalyzeRequest, emit func(Event)) error {
+// includeOf 解析前端传来的类别开关；不传时默认全部纳入。
+func includeOf(req AnalyzeRequest) Include {
+	if req.Include != nil {
+		return *req.Include
+	}
+	return AllInclude()
+}
+
+func (a *Assistant) runContext(ctx context.Context, client *Client, req AnalyzeRequest, modelID string, emit func(Event)) error {
 	opts := ContextOptions{
 		Source:          req.Source,
 		Account:         req.Account,
 		SessionID:       req.SessionID,
 		BudgetChars:     req.BudgetChars,
-		ModelWindow:     a.windowOf(req.ModelID),
+		ModelWindow:     a.windowOf(modelID),
 		Compress:        req.Compress,
-		IncludeMedia:    req.IncludeMedia,
+		Include:         includeOf(req),
 		Extra:           req.Question,
 		DescribeSticker: a.stickerLabel,
 	}
@@ -142,6 +151,9 @@ func (a *Assistant) runContext(ctx context.Context, client *Client, req AnalyzeR
 		{Role: "system", Content: built.System},
 		{Role: "user", Content: built.User},
 	}
+	if err := a.store.WaitTurn(ctx, modelID); err != nil {
+		return err
+	}
 	reply, err := client.Stream(ctx, msgs, nil, func(s string) {
 		emit(Event{Type: "delta", Text: s})
 	})
@@ -155,7 +167,7 @@ func (a *Assistant) runContext(ctx context.Context, client *Client, req AnalyzeR
 	return nil
 }
 
-func (a *Assistant) runAgent(ctx context.Context, client *Client, req AnalyzeRequest, emit func(Event)) error {
+func (a *Assistant) runAgent(ctx context.Context, client *Client, req AnalyzeRequest, modelID string, emit func(Event)) error {
 	question := req.Question
 	if question == "" {
 		question = "请分析这段聊天记录的重点。你可以先列出会话、检索关键词，再回答。"
@@ -170,6 +182,10 @@ func (a *Assistant) runAgent(ctx context.Context, client *Client, req AnalyzeReq
 	const maxSteps = 8
 	for step := 0; step < maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// 每一步都是一次真实请求：按模型的 RPM 配置排队，别把限流打爆。
+		if err := a.store.WaitTurn(ctx, modelID); err != nil {
 			return err
 		}
 		reply, err := client.Stream(ctx, msgs, tools, func(s string) {

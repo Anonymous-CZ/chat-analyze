@@ -97,6 +97,7 @@ type modelInput struct {
 	APIKey        string `json:"apiKey"`
 	ContextWindow int    `json:"contextWindow"`
 	Reasoning     string `json:"reasoning"`
+	RPM           int    `json:"rpm"`
 }
 
 func (s *Server) upsertModel(w http.ResponseWriter, r *http.Request, id string) {
@@ -111,7 +112,7 @@ func (s *Server) upsertModel(w http.ResponseWriter, r *http.Request, id string) 
 	}
 	view, err := s.svc.Assistant().Store().Upsert(ai.Model{
 		ID: in.ID, Name: in.Name, BaseURL: in.BaseURL, Model: in.Model,
-		ContextWindow: in.ContextWindow, Reasoning: in.Reasoning,
+		ContextWindow: in.ContextWindow, Reasoning: in.Reasoning, RPM: in.RPM,
 	}, in.APIKey)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

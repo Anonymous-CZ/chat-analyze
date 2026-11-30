@@ -140,6 +140,8 @@ export interface ModelView {
   model: string;
   contextWindow: number;
   reasoning?: string;
+  /** 每分钟请求上限，0 = 不限 */
+  rpm?: number;
   /** 工具调用能力探测结论：空 = 未探测 / yes / no */
   supportsTools?: "yes" | "no" | "";
   toolProbeAt?: string;

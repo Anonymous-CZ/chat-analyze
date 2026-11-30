@@ -31,6 +31,9 @@ type Model struct {
 	APIKeyEnc     string `json:"apiKeyEnc,omitempty"`
 	ContextWindow int    `json:"contextWindow"`
 	Reasoning     string `json:"reasoning,omitempty"`
+	// RPM 是每分钟请求上限（0 = 不限）。服务商普遍按 RPM/TPM 限流，
+	// 深度检索一次分析会连发好几次请求，不限速很容易撞 429。
+	RPM int `json:"rpm,omitempty"`
 	// SupportsTools 是 function calling 能力探测结论：空=未探测 / yes / no。
 	// 「深度检索」模式依赖它，避免对不支持的模型发 tools 参数直接 400。
 	SupportsTools string    `json:"supportsTools,omitempty"`
@@ -46,6 +49,7 @@ type ModelView struct {
 	Model         string `json:"model"`
 	ContextWindow int    `json:"contextWindow"`
 	Reasoning     string `json:"reasoning,omitempty"`
+	RPM           int    `json:"rpm,omitempty"`
 	SupportsTools string `json:"supportsTools,omitempty"`
 	ToolProbeAt   string `json:"toolProbeAt,omitempty"`
 	HasKey        bool   `json:"hasKey"`
@@ -56,7 +60,7 @@ type ModelView struct {
 func (m Model) view(keyHint string) ModelView {
 	return ModelView{
 		ID: m.ID, Name: m.Name, BaseURL: m.BaseURL, Model: m.Model,
-		ContextWindow: m.ContextWindow, Reasoning: m.Reasoning,
+		ContextWindow: m.ContextWindow, Reasoning: m.Reasoning, RPM: m.RPM,
 		SupportsTools: m.SupportsTools, ToolProbeAt: m.ToolProbeAt,
 		HasKey: m.APIKeyEnc != "", KeyHint: keyHint,
 	}
@@ -67,6 +71,10 @@ type Store struct {
 	path string
 	mu   sync.RWMutex
 	list []Model
+
+	// 每个模型一个限速器，跨请求累积节流状态。
+	limitMu  sync.Mutex
+	limiters map[string]*limiter
 }
 
 var aiEntropy = []byte("chat-analyze/ai/v1")
@@ -84,7 +92,7 @@ func NewStore(path string) (*Store, error) {
 	if path == "" {
 		path = DefaultStorePath()
 	}
-	s := &Store{path: path}
+	s := &Store{path: path, limiters: map[string]*limiter{}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
@@ -179,6 +187,9 @@ func (s *Store) Upsert(in Model, apiKey string) (ModelView, error) {
 	// 0 表示未知，按默认预算处理；负数当 0，避免前端传 -1 污染配置。
 	if in.ContextWindow < 0 {
 		in.ContextWindow = 0
+	}
+	if in.RPM < 0 {
+		in.RPM = 0
 	}
 	in.BaseURL = normalizeBaseURL(in.BaseURL)
 	in.Reasoning = normalizeReasoning(in.Reasoning)
