@@ -147,6 +147,11 @@ func parseContent(m *model.Message, packed []byte, r *Reader) {
 			}
 			m.Extra["wechat:voiceMs"] = strconv.Itoa(ms)
 		}
+		// 微信 4.1+ 把「语音转文字」结果放在 <msg><voicetrans transtext="…"/></msg>，
+		// 不是数据库列。只取文本，节点本身不进正文；没转过的语音该属性为空。
+		if t := strings.TrimSpace(doc.Attribute("/msg/voicetrans", "transtext")); t != "" {
+			m.VoiceText = t
+		}
 
 	case model.KindCall:
 		m.Text = doc.Val("/voipmsg/VoIPBubbleMsg/msg")

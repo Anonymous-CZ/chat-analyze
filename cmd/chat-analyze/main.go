@@ -100,7 +100,7 @@ func usage() {
   serve   [-data 目录]        启动本地查询服务
   up      [-data 目录]        一键启动：自动找数据、建索引、开浏览器
   doctor                      环境自检
-  probe   [-account 名字]     语音库探针：确认 4.x 语音位置与是否保存转写文本
+  probe   [-session 会话ID]   语音库探针：确认 4.x 语音位置与转写存放方式
 
 通用参数:
   -data <目录>                归档根目录（默认 ./data）

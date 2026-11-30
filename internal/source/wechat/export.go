@@ -376,6 +376,12 @@ func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *
 			out = append(out, a)
 			continue
 		}
+		// 已经是归档内路径的附件（语音转 MP3 时直接写入归档）不需要再转换；
+		// 若按源文件去 stat 会失败，表现为 MP3 在盘上但消息里没有语音。
+		if strings.HasPrefix(filepath.ToSlash(a.Path), "attachments/") {
+			out = append(out, a)
+			continue
+		}
 		abs := filepath.Join(root, filepath.FromSlash(a.Path))
 		if _, err := os.Stat(abs); err != nil {
 			continue
@@ -397,6 +403,12 @@ func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *
 // 失败只计数不中断导出：微信可能没有缓存这条语音（例如在手机上听过、PC 未落盘），
 // 归档里该消息保留占位符，前端会显示「[语音未导出]」。
 func (s *Source) attachVoice(sink media.Sink, svc *media.Service, rd reader, m *model.Message, stats *voiceStats) {
+	// 转写可能来自消息 XML（微信 4.1），音频取不到时也要保留，所以先计数。
+	hasTranscript := strings.TrimSpace(m.VoiceText) != ""
+	if hasTranscript {
+		stats.transcribed.Add(1)
+	}
+
 	vp, ok := rd.(voiceProvider)
 	if !ok {
 		return
@@ -427,7 +439,8 @@ func (s *Source) attachVoice(sink media.Sink, svc *media.Service, rd reader, m *
 	}
 	m.Attachments = append(m.Attachments, att)
 
-	if t := strings.TrimSpace(transcript); t != "" {
+	// 少数版本把转写存在媒体库里（VoiceInfo 列）；消息 XML 已有的优先，避免覆盖。
+	if t := strings.TrimSpace(transcript); t != "" && !hasTranscript {
 		m.VoiceText = t
 		stats.transcribed.Add(1)
 	}

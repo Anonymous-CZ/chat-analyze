@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { FileText, MapPin, Phone, Sparkles } from "lucide-react";
+import { FileText, MapPin, Phone, Radio, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, mediaURL } from "../lib/api";
 import { dayKey, formatClock, formatDay, formatSize, sourceLabel } from "../lib/format";
@@ -364,6 +364,26 @@ function MessageBody({ msg }: { msg: Message }) {
         </a>
       );
     }
+    case "channel": {
+      // 视频号是「封面 + 标题」的卡片，不是普通文字：之前没有分支会退化成一行正文，
+      // 紧跟在语音后面时容易被误读成语音转写。视频本体微信只在线播放、不落盘，
+      // 所以这里最多显示封面（extra.wechat:url = thumbUrl）。
+      const cover = msg.extra?.["wechat:url"];
+      return (
+        <div className="flex max-w-sm flex-col gap-1.5">
+          <span className="flex items-center gap-1 text-micro text-tertiary">
+            <Radio className="h-3.5 w-3.5" />
+            视频号
+          </span>
+          <RemoteCover url={cover} />
+          {msg.text ? (
+            <p className="prose-msg whitespace-pre-wrap">{msg.text}</p>
+          ) : (
+            <Placeholder text="[视频号]" />
+          )}
+        </div>
+      );
+    }
     case "location":
       return (
         <span className="flex items-center gap-1.5">
@@ -413,6 +433,21 @@ function MissingImage({ url, note }: { url?: string; note: string }) {
         </a>
       ) : null}
     </div>
+  );
+}
+
+// RemoteCover 是视频号封面：外链可能过期，加载失败就静默隐藏，只留标题。
+function RemoteCover({ url }: { url?: string }) {
+  const [broken, setBroken] = useState(false);
+  if (!url || broken) return null;
+  return (
+    <img
+      src={url}
+      alt="视频号封面"
+      loading="lazy"
+      onError={() => setBroken(true)}
+      className="max-h-[320px] w-full rounded-md object-cover shadow-media"
+    />
   );
 }
 

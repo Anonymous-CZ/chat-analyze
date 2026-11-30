@@ -171,6 +171,12 @@ var (
 	zstdDec  *zstd.Decoder
 )
 
+// DecodeContent 解出消息正文（zstd 压缩或明文），供诊断探针复用。
+//
+// 正常导出走 decodeContent；这里只是让探针能看到真实 XML，
+// 否则压缩字节会被误读成一堆随机标签名。
+func DecodeContent(b []byte) (string, error) { return decodeContent(b) }
+
 func decodeContent(b []byte) (string, error) {
 	if len(b) == 0 {
 		return "", nil

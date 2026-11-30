@@ -19,6 +19,7 @@ import (
 func cmdProbe(args []string) error {
 	fs := flag.NewFlagSet("probe", flag.ExitOnError)
 	c := bindCommon(fs)
+	session := fs.String("session", "", "额外检查该会话的语音消息结构（只看标签名与长度）")
 	_ = fs.Parse(args)
 
 	ctx := context.Background()
@@ -47,8 +48,8 @@ func cmdProbe(args []string) error {
 		if acc.Version != "" {
 			fmt.Printf("版本：%s\n", acc.Version)
 		}
-		report, err := src.ProbeVoice(ctx, acc, func(p model.Progress) {
-			if p.Message != "" {
+		report, err := src.ProbeVoice(ctx, acc, wechat.ProbeOptions{Session: *session}, func(p model.Progress) {
+			if p.Message != "" && p.Phase != "decrypt" {
 				fmt.Printf("  %s：%s\n", p.Phase, p.Message)
 			}
 		})
@@ -75,6 +76,9 @@ func printVoiceProbe(r *wechat.VoiceProbeReport) {
 			fmt.Printf("    语音表：%s（%d 行）\n", db.VoiceTable, db.Rows)
 			fmt.Printf("    列：%s\n", strings.Join(db.Columns, ", "))
 			fmt.Printf("    疑似转写列：%s\n", orNone(db.TranscriptColumns))
+			for _, t := range db.TableDetails {
+				fmt.Printf("    表 %s：%d 行；列 %s\n", t.Name, t.Rows, strings.Join(t.Columns, ", "))
+			}
 			for _, s := range db.Samples {
 				fmt.Printf("    抽样：svr_id=%s local_id=%s chat_name_id=%s create_time=%s data_index=%s 长度=%d 头=%s\n",
 					orNone([]string{s.SvrID}), orNone([]string{s.LocalID}), orNone([]string{s.ChatNameID}),
@@ -87,6 +91,9 @@ func printVoiceProbe(r *wechat.VoiceProbeReport) {
 		fmt.Println("\n消息库：")
 		for _, db := range r.MessageDBs {
 			fmt.Printf("  %s  疑似转写列：%s\n", db.Path, orNone(db.TranscriptColumns))
+			for _, t := range db.TableDetails {
+				fmt.Printf("    表 %s：%d 行；列 %s\n", t.Name, t.Rows, strings.Join(t.Columns, ", "))
+			}
 		}
 	}
 
@@ -95,6 +102,18 @@ func printVoiceProbe(r *wechat.VoiceProbeReport) {
 		for _, t := range r.TransTables {
 			fmt.Printf("  %s / %s  列：%s\n", t.Path, t.Table, strings.Join(t.Columns, ", "))
 		}
+	}
+
+	if s := r.Session; s != nil {
+		fmt.Printf("\n会话 %s 的语音结构：\n", s.ID)
+		fmt.Printf("  语音消息：%d 条（空正文 %d，带压缩内容 %d）\n",
+			s.Messages, s.EmptyContent, s.NonEmptyCompress)
+		fmt.Printf("  XML 标签：%s\n", orNone(s.XMLTags))
+		fmt.Printf("  XML 属性：%s\n", orNone(s.XMLAttributes))
+		fmt.Printf("  疑似转写节点/属性：%s\n", orNone(s.TranscriptHints))
+		fmt.Printf("  voicetrans 节点路径：%s\n", orNone(s.VoiceTransPaths))
+		fmt.Printf("  含 voicetrans 节点：%d 条；transtext 非空：%d 条；istransend=1：%d 条；tranfailfinish=1：%d 条（抽样 %d）\n",
+			s.VoiceTransNodes, s.Transcribed, s.TransEnd, s.TransFailed, s.Messages)
 	}
 
 	if len(r.Notes) > 0 {

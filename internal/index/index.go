@@ -66,15 +66,13 @@ func (x *Index) checkSchemaVersion() error {
 	if err != nil {
 		return err
 	}
-	if cur != fmt.Sprint(SchemaVersion) {
-		// 结构升级：直接清库重建，索引本身可以在几十秒内重建，不需要迁移代码。
-		if err := x.Reset(); err != nil {
-			return err
-		}
-		_, err = x.db.Exec(`update meta set value=? where key='schema_version';`, fmt.Sprint(SchemaVersion))
-		return err
+	if cur == fmt.Sprint(SchemaVersion) {
+		return nil
 	}
-	return nil
+	// 结构升级：直接删表重建。索引本身几十秒就能重建，不需要迁移代码。
+	// 不能只 delete 行：新增列不会出现在已存在的表上（CREATE TABLE IF NOT EXISTS
+	// 会静默跳过），之后插入会报 "table msg has no column named ..."。
+	return x.Reset()
 }
 
 // Path 返回索引文件路径。
@@ -83,16 +81,27 @@ func (x *Index) Path() string { return x.path }
 // Close 关闭索引。
 func (x *Index) Close() error { return x.db.Close() }
 
-// Reset 清空全部数据（结构升级或用户强制重建时使用）。
+// Reset 清空全部数据并重建表结构（结构升级或用户强制重建时使用）。
+//
+// 必须是「删表 + 重建」而不是 delete 行：索引结构变化（新增列）时，
+// delete 无法改变已存在的表结构，后续插入会报 "no such column"。
 func (x *Index) Reset() error {
 	for _, stmt := range []string{
-		`delete from msg_fts;`, `delete from msg;`, `delete from session;`, `delete from sync_state;`,
+		`drop table if exists msg_fts;`,
+		`drop table if exists msg;`,
+		`drop table if exists session;`,
+		`drop table if exists sync_state;`,
+		`drop table if exists meta;`,
 	} {
 		if _, err := x.db.Exec(stmt); err != nil {
 			return err
 		}
 	}
-	return nil
+	if _, err := x.db.Exec(schema); err != nil {
+		return err
+	}
+	_, err := x.db.Exec(`insert into meta(key,value) values('schema_version',?);`, fmt.Sprint(SchemaVersion))
+	return err
 }
 
 // Sync 扫描归档根目录 <root>/<source>/<account>，把变化的归档并入索引。

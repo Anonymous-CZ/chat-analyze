@@ -454,6 +454,11 @@ func sessionHash(userName string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SessionHash 暴露会话表名哈希（Msg_<hash>），供诊断探针复用。
+//
+// 正常导出不经过这里；单独导出是因为 md5 规则必须与读写两侧完全一致。
+func SessionHash(userName string) string { return sessionHash(userName) }
+
 // msgTable 定位会话的消息表及其所在分片。
 func (r *Reader) msgTable(userName string) (string, []msgShard) {
 	table := "Msg_" + sessionHash(userName)

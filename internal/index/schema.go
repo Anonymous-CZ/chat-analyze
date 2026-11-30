@@ -5,7 +5,10 @@ package index
 // 2: 微信 4.x 旧归档没有 selfUid，重建时从账号目录名推断并修正 isSelf。
 // 3: 旧版 4.x 导出的消息 id 可能跨分片重复，重灌时补后缀去重；同时重算引用正文。
 // 4: 新增 voice_text 列，语音转写文本参与全文检索。
-const SchemaVersion = 4
+// 5: 修复 4 的升级缺陷：旧实现只 delete 不重建表，voice_text 实际没加上，
+//
+//	会导致「table msg has no column named voice_text」。现在升级会删表重建。
+const SchemaVersion = 5
 
 // schema 是全部建表语句。
 //

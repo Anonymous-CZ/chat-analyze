@@ -48,7 +48,8 @@ export [-out 目录] [-full]        导出为标准化归档
 serve  [-data 目录] [-addr ...]   启动本地查询服务
 up     [-data 目录]               一键启动：自动找数据、建索引、开浏览器
 doctor                            环境自检（账号/密钥/ffmpeg/数据）
-probe  [-account 名字]            语音库探针：确认 4.x 语音位置与是否保存转写文本
+probe  [-account 名字] [-session 会话ID]
+                                  语音库探针：确认 4.x 语音位置与转写存放方式
 version                           打印版本与构建时间
 ```
 
@@ -239,7 +240,7 @@ go test -tags sqlite_fts5 ./internal/...
 | 来源 | 支持 | 说明 |
 | --- | --- | --- |
 | 微信 3.x | 发现、密钥（DLL 扫描 / 内存扫描 / 缓存）、解密、文本/图片/视频/文件/语音 | 部分富媒体按占位符展示 |
-| 微信 4.x | 发现、Config.Cipher 密钥、多库解密、zstd 正文、图片 V2 解密、wxgf→JPEG（内置 ffmpeg）、表情按消息 aeskey 解密入档、语音（`media_*.db` 的 `VoiceInfo` → MP3） | 语音转写只在本地库确实保存时携带（见已知遗留） |
+| 微信 4.x | 发现、Config.Cipher 密钥、多库解密、zstd 正文、图片 V2 解密、wxgf→JPEG（内置 ffmpeg）、表情按消息 aeskey 解密入档、语音（`media_*.db` 的 `VoiceInfo` → MP3）、消息 XML 里的语音转写 | 转写仅 4.1+ 且该语音转过文字时才有 |
 | 钉钉 V2 / V3 | 目录与 UID 探测、PBKDF2 密钥推导、AES 页解密（含 WAL 校验和重建）、会话与消息 | 附件以本地缓存路径为准，未缓存的不导出 |
 
 其他能力：
@@ -265,9 +266,10 @@ go test -tags sqlite_fts5 ./internal/...
 - 微信 4.x 表情的本地缓存（`cache\<月>\Emoticon`、`business\emoticon`）用的是另一套密钥，
   无法离线还原；导出时改为按消息 XML 的 `encrypturl`/`externurl` + `aeskey` 现抓现解
   （AES-128-CBC，key = IV = aeskey）。因此导出会多一些流量与时间，地址过期时退回 `[表情]`。
-- 微信 PC 端（4.x）的「语音转文字」：`VoiceInfo` 的公开结构里没有文本字段，多数账号实测也不保存。
-  只有本地库确实写了转写时才展示并可检索（`voiceText` 字段）；手机端的 `VoiceTransText`
-  不会随 PC 数据同步，不在归档范围。用 `probe` 可在自己的数据上确认到底有没有。
+- 微信 PC 端（4.x）的「语音转文字」不在数据库列里，而在消息 XML 的
+  `<voicetrans transtext="…">` 节点上（4.1.15 实测：同一会话 1033 条语音中 606 条有值）。
+  导出会把它解析成 `voiceText`，参与检索与 AI；没有该节点或属性为空就是没转过。
+  `VoiceInfo` 表只有音频，不含文本。用 `probe -session <会话ID>` 可在自己的数据上确认。
 - 语音转写不改变消息类型：语音消息的正文仍为空，统计里仍算「语音」，不会被当成文字消息；
   找不到音频时只计数（manifest 的 `wechat:voiceMissing`），不中断导出。
 - 表情库 753 张里混入少量方形照片 / 头像，需要调阈值或人工忽略。
