@@ -7,10 +7,20 @@ import { cn } from "../lib/utils";
 import type { Session } from "../lib/types";
 import { EmptyState, Spinner } from "./ui";
 
+const KIND_OPTIONS: { key: KindFilter; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "private", label: "单聊" },
+  { key: "group", label: "群聊" },
+];
+
 // SessionList 是左栏：280–360px 可拖拽宽度，选中态用 2px 左竖条而非整块高亮。
+type KindFilter = "all" | "private" | "group";
+
 export function SessionList() {
   const { source, account, current, setCurrent, navigate } = useApp();
   const [keyword, setKeyword] = useState("");
+  // 单聊 / 群聊过滤只影响左栏列表；来源、账号仍沿用顶栏的全局筛选。
+  const [kind, setKind] = useState<KindFilter>("all");
 
   const q = useQuery({
     queryKey: ["sessions", source, account],
@@ -25,14 +35,18 @@ export function SessionList() {
   const sessions = useMemo(() => {
     const list = q.data?.sessions ?? [];
     const k = keyword.trim().toLowerCase();
-    if (!k) return list;
-    return list.filter(
-      (s) =>
+    return list.filter((s) => {
+      // 公众号/系统会话归在「全部」里，单聊只留 private（老数据 type 为空时按单聊处理）。
+      if (kind === "group" && s.type !== "group") return false;
+      if (kind === "private" && s.type !== "private" && s.type !== "") return false;
+      if (!k) return true;
+      return (
         s.name.toLowerCase().includes(k) ||
         (s.remark ?? "").toLowerCase().includes(k) ||
-        (s.lastText ?? "").toLowerCase().includes(k),
-    );
-  }, [q.data, keyword]);
+        (s.lastText ?? "").toLowerCase().includes(k)
+      );
+    });
+  }, [q.data, keyword, kind]);
 
   return (
     <aside className="flex h-[calc(100vh-48px)] w-[320px] shrink-0 flex-col border-r border-line bg-panel">
@@ -43,6 +57,24 @@ export function SessionList() {
           placeholder="过滤会话"
           className="h-8 w-full rounded-md border border-line-strong bg-inset px-3 text-small text-primary placeholder:text-tertiary focus:border-accent focus:outline-none"
         />
+        <div className="mt-2 flex gap-1" role="group" aria-label="会话类型">
+          {KIND_OPTIONS.map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              aria-pressed={kind === o.key}
+              onClick={() => setKind(o.key)}
+              className={cn(
+                "h-6 rounded px-2 text-micro transition-colors duration-150 ease-calm",
+                kind === o.key
+                  ? "bg-accent/15 text-accent-hover"
+                  : "text-secondary hover:bg-elevated hover:text-primary",
+              )}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
         <div className="mt-2 flex items-center justify-between px-0.5">
           <span className="section-label">会话</span>
           <span className="text-micro text-tertiary">
@@ -57,10 +89,14 @@ export function SessionList() {
             <Spinner />
           </div>
         ) : sessions.length === 0 ? (
-          <EmptyState
-            title="没有会话"
-            desc="先用 chat-analyze export 导出聊天记录，或点右上角重新扫描。"
-          />
+          keyword.trim() || kind !== "all" ? (
+            <EmptyState title="没有匹配的会话" desc="换个关键词，或切回「全部」看看。" />
+          ) : (
+            <EmptyState
+              title="没有会话"
+              desc="先用 chat-analyze export 导出聊天记录，或点右上角重新扫描。"
+            />
+          )
         ) : (
           <ul>
             {sessions.map((s) => (

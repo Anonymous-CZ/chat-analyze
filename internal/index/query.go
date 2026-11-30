@@ -144,13 +144,13 @@ func (x *Index) Messages(f Filter, sessionID string, before int64, limit int) ([
 }
 
 // mergedMessages 融合视图：同名会话跨来源按时间混排。
-func (x *Index) mergedMessages(f Filter, name string, before int64, limit int) ([]model.Message, error) {
-	keys, err := x.sessionKeysByName(name)
+func (x *Index) mergedMessages(f Filter, title string, before int64, limit int) ([]model.Message, error) {
+	keys, err := x.sessionKeysByTitle(title)
 	if err != nil || len(keys) == 0 {
 		return nil, err
 	}
 	conds := make([]string, 0, len(keys))
-	args := make([]any, 0, len(keys)*2+2)
+	args := make([]any, 0, len(keys)*3+3)
 	for _, k := range keys {
 		conds = append(conds, "(source=? and account=? and session_id=?)")
 		args = append(args, k.source, k.account, k.sessionID)
@@ -159,6 +159,10 @@ func (x *Index) mergedMessages(f Filter, name string, before int64, limit int) (
 	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''), ifnull(voice_text,''),
 	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
 	          from msg where (` + strings.Join(conds, " or ") + `)`
+	if f.Account != "" {
+		query += ` and account = ?`
+		args = append(args, f.Account)
+	}
 	if before > 0 {
 		query += ` and sent_at < ?`
 		args = append(args, before)
@@ -178,8 +182,15 @@ type sessionKey struct {
 	source, account, sessionID string
 }
 
-func (x *Index) sessionKeysByName(name string) ([]sessionKey, error) {
-	rows, err := x.db.Query(`select source, account, session_id from session where ifnull(name,'')=?;`, name)
+// sessionKeysByTitle 按「展示名」反查真实会话键。
+//
+// 融合会话的 ID 是 s.Title()（备注优先），不能只匹配 name：
+// 有备注的会话（微信常见）会因此一条消息都查不到。
+func (x *Index) sessionKeysByTitle(title string) ([]sessionKey, error) {
+	rows, err := x.db.Query(
+		`select source, account, session_id from session
+		 where ifnull(name,'')=? or ifnull(remark,'')=? or session_id=?;`,
+		title, title, title)
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +203,20 @@ func (x *Index) sessionKeysByName(name string) ([]sessionKey, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// SessionKeysForTitle 返回展示名对应的 (source, account, sessionID) 集合，
+// 供 AI 工具在融合视图里按会话过滤检索结果。
+func (x *Index) SessionKeysForTitle(title string) (map[string]bool, error) {
+	keys, err := x.sessionKeysByTitle(title)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		out[k.source+"\x00"+k.account+"\x00"+k.sessionID] = true
+	}
+	return out, nil
 }
 
 func (x *Index) scanMessages(query string, args ...any) ([]model.Message, error) {

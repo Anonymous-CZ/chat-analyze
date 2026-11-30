@@ -15,11 +15,27 @@ func (x *Index) RangeMessages(f Filter, sessionID string, from, to int64, limit 
 		limit = 200000
 	}
 
-	conds := []string{`session_id = ?`}
-	args := []any{sessionID}
-	if f.Source != "" && f.Source != "mix" {
-		conds = append(conds, `source = ?`)
-		args = append(args, f.Source)
+	var conds []string
+	var args []any
+	if f.Source == "" || f.Source == "mix" {
+		// 融合视图传进来的是展示名（备注优先），要反查真实会话键；
+		// 只按 session_id 匹配会让「有备注的微信会话」查到 0 条。
+		keys, err := x.sessionKeysByTitle(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if len(keys) == 0 {
+			return nil, nil
+		}
+		or := make([]string, 0, len(keys))
+		for _, k := range keys {
+			or = append(or, `(source=? and account=? and session_id=?)`)
+			args = append(args, k.source, k.account, k.sessionID)
+		}
+		conds = append(conds, "("+strings.Join(or, " or ")+")")
+	} else {
+		conds = append(conds, `source = ?`, `session_id = ?`)
+		args = append(args, f.Source, sessionID)
 	}
 	if f.Account != "" {
 		conds = append(conds, `account = ?`)
@@ -44,12 +60,14 @@ func (x *Index) RangeMessages(f Filter, sessionID string, from, to int64, limit 
 
 // SessionTitle 返回会话展示名。
 func (x *Index) SessionTitle(f Filter, sessionID string) string {
+	// 融合视图的 ID 本身就是展示名（s.Title()），直接返回。
+	if f.Source == "" || f.Source == "mix" {
+		return sessionID
+	}
 	conds := []string{`session_id = ?`}
 	args := []any{sessionID}
-	if f.Source != "" && f.Source != "mix" {
-		conds = append(conds, `source = ?`)
-		args = append(args, f.Source)
-	}
+	conds = append(conds, `source = ?`)
+	args = append(args, f.Source)
 	if f.Account != "" {
 		conds = append(conds, `account = ?`)
 		args = append(args, f.Account)
@@ -59,8 +77,12 @@ func (x *Index) SessionTitle(f Filter, sessionID string) string {
 	if err := x.db.QueryRow(query, args...).Scan(&name, &remark); err != nil {
 		return sessionID
 	}
-	if remark != "" && remark != name {
+	// 与 Session.Title() 保持一致：备注优先。
+	if remark != "" {
+		return remark
+	}
+	if name != "" {
 		return name
 	}
-	return name
+	return sessionID
 }

@@ -114,10 +114,21 @@ func (a *Assistant) execTool(name, rawArgs string) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			// 融合视图里 sid 是展示名（备注优先），要按真实会话键过滤。
+			var allowed map[string]bool
+			if f.Source == "" || f.Source == "mix" {
+				if allowed, err = a.idx.SessionKeysForTitle(sid); err != nil {
+					return "", err
+				}
+			}
 			var sb strings.Builder
 			n := 0
 			for _, h := range hits {
-				if h.Message.SessionID != sid {
+				if allowed != nil {
+					if !allowed[h.Message.Source+"\x00"+h.Message.Account+"\x00"+h.Message.SessionID] {
+						continue
+					}
+				} else if h.Message.SessionID != sid {
 					continue
 				}
 				sb.WriteString(formatHit(h))
