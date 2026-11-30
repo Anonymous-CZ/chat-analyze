@@ -120,6 +120,39 @@ func (s *Store) Classify(
 	return okCount, nil
 }
 
+// ClassifyOne 给单张表情打标（页面悬浮按钮用），同步返回写入后的条目。
+//
+// 走和批量一样的提示词与解析逻辑：一次只送一张图，避免模型串号。
+func (s *Store) ClassifyOne(ctx context.Context, it Item, vision VisionFunc, modelName string) (Item, error) {
+	if vision == nil {
+		return Item{}, fmt.Errorf("没有可用的视觉模型")
+	}
+	data, mime, err := s.imageForAI(it)
+	if err != nil {
+		return Item{}, fmt.Errorf("读取表情文件失败: %w", err)
+	}
+	raw, err := vision(ctx, classifyPrompt(1), []ai.ImagePart{{Data: data, Mime: mime}})
+	if err != nil {
+		return Item{}, err
+	}
+	results, err := parseResults(raw, 1)
+	if err != nil {
+		return Item{}, err
+	}
+	r := results[0]
+	if strings.TrimSpace(r.Label) == "" {
+		return Item{}, fmt.Errorf("模型没有给出标签")
+	}
+	if err := s.SaveAI(it.Key, r.Label, r.Tags, r.Confidence, modelName); err != nil {
+		return Item{}, err
+	}
+	updated, ok := s.Get(it.Key)
+	if !ok {
+		return Item{}, fmt.Errorf("表情不存在")
+	}
+	return updated, nil
+}
+
 func (s *Store) imageForAI(it Item) ([]byte, string, error) {
 	path := filepath.Join(s.imgDir, it.Key+it.Ext)
 	data, err := os.ReadFile(path)

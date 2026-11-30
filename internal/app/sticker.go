@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -115,18 +116,7 @@ func (s *Service) StartStickerSync() error {
 // 避免「只看高引用」时仍然把整个库重新打一遍。
 func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int) error {
 	store := s.assistant.Store()
-	model, ok := store.Get(modelID)
-	if !ok {
-		models := store.Models()
-		if len(models) == 0 {
-			return errors.New("还没有配置模型，请先到设置里添加")
-		}
-		model, ok = store.Get(models[0].ID)
-	}
-	if !ok {
-		return errors.New("找不到可用的模型")
-	}
-	apiKey, err := store.APIKey(model)
+	model, apiKey, err := s.classifyModel(modelID)
 	if err != nil {
 		return err
 	}
@@ -168,7 +158,74 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 				})
 			})
 		s.updateStickerJob(func(j *StickerJob) { j.OK = ok })
-		s.endStickerJob(err)
+		s.endStickerJob(explainVisionError(err))
 	}()
 	return nil
+}
+
+// ClassifySticker 给单张表情打标（同步）：点一下等几秒，比排队等整批任务直观。
+func (s *Service) ClassifySticker(ctx context.Context, modelID, key string) (sticker.Item, error) {
+	if s.StickerJob().Running {
+		return sticker.Item{}, errors.New("已有表情任务在进行，等它结束再单独打标")
+	}
+	item, ok := s.stickers.Get(key)
+	if !ok {
+		return sticker.Item{}, errors.New("表情不存在")
+	}
+	model, apiKey, err := s.classifyModel(modelID)
+	if err != nil {
+		return sticker.Item{}, err
+	}
+
+	client := ai.NewClient(model, apiKey)
+	vision := func(ctx context.Context, prompt string, images []ai.ImagePart) (string, error) {
+		if err := s.assistant.Store().WaitTurn(ctx, model.ID); err != nil {
+			return "", err
+		}
+		return client.Vision(ctx, prompt, images)
+	}
+	updated, err := s.stickers.ClassifyOne(ctx, item, vision, model.Name)
+	if err != nil {
+		return sticker.Item{}, explainVisionError(err)
+	}
+	return updated, nil
+}
+
+// classifyModel 解析打标要用的模型与 Key：传空则退化为第一个模型。
+func (s *Service) classifyModel(modelID string) (ai.Model, string, error) {
+	store := s.assistant.Store()
+	model, ok := store.Get(modelID)
+	if !ok {
+		models := store.Models()
+		if len(models) == 0 {
+			return ai.Model{}, "", errors.New("还没有配置模型，请先到设置里添加")
+		}
+		model, ok = store.Get(models[0].ID)
+	}
+	if !ok {
+		return ai.Model{}, "", errors.New("找不到可用的模型")
+	}
+	apiKey, err := store.APIKey(model)
+	if err != nil {
+		return ai.Model{}, "", err
+	}
+	return model, apiKey, nil
+}
+
+// explainVisionError 把「网络层」的失败翻译成用户能照做的提示。
+//
+// 打标必须访问模型服务，本地缓存的只是图片本身；域名解析失败常被误认为
+// 「表情没缓存」，所以这里点名说清楚。
+func explainVisionError(err error) error {
+	if err == nil {
+		return nil
+	}
+	low := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
+		return fmt.Errorf("模型服务域名解析失败（%w）。表情图片已缓存在本地，打标只需要能访问模型接口：请检查网络、DNS 或代理设置", err)
+	case strings.Contains(low, "i/o timeout"), strings.Contains(low, "connection refused"), strings.Contains(low, "connectex"):
+		return fmt.Errorf("连不上模型服务（%w）：请检查网络、代理或接口地址", err)
+	}
+	return err
 }

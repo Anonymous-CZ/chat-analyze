@@ -80,6 +80,20 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": n})
 
+	case len(parts) == 2 && parts[1] == "classify" && r.Method == http.MethodPost:
+		// 单张打标：页面上悬浮到某个表情点「AI 打标」。同步返回结果，
+		// 不占批量任务的进度条，也不和批量任务抢模型配额（有任务在跑时直接拒绝）。
+		var in struct {
+			ModelID string `json:"modelId"`
+		}
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
+		item, err := s.svc.ClassifySticker(r.Context(), in.ModelID, parts[0])
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item})
+
 	case len(parts) == 2 && parts[1] == "image" && r.Method == http.MethodGet:
 		s.stickerImage(w, r, parts[0])
 

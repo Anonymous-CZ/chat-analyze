@@ -44,6 +44,8 @@ export function StickersRoute() {
   const [picked, setPicked] = useState<string[]>([]);
   const [editing, setEditing] = useState<StickerItem | null>(null);
   const [busy, setBusy] = useState("");
+  // 单张打标是同步请求：记住是哪张在跑，卡片上显示「打标中…」。
+  const [labelingKey, setLabelingKey] = useState("");
   const [err, setErr] = useState("");
   const [job, setJob] = useState<StickerJob | null>(null);
 
@@ -103,6 +105,19 @@ export function StickersRoute() {
       setErr(e instanceof Error ? e.message : String(e));
     }
     setBusy("");
+  };
+
+  // 单张打标：悬浮到卡片上点按钮，等模型返回后刷新这张卡。
+  const labelOne = async (key: string) => {
+    setErr("");
+    setLabelingKey(key);
+    try {
+      await api.stickerClassifyOne(key, activeModel?.id ?? "");
+      qc.invalidateQueries({ queryKey: ["stickers"] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setLabelingKey("");
   };
 
   const bulk = async (action: "accept" | "ignore" | "reset") => {
@@ -347,8 +362,10 @@ export function StickersRoute() {
               key={it.key}
               item={it}
               picked={picked.includes(it.key)}
+              labeling={labelingKey === it.key}
               onToggle={() => toggle(it.key)}
               onEdit={() => setEditing(it)}
+              onLabel={() => labelOne(it.key)}
               onIgnore={() => ignoreOne(it.key)}
             />
           ))}
@@ -381,14 +398,18 @@ function Stat({ label, value }: { label: string; value: number }) {
 function StickerCard({
   item,
   picked,
+  labeling,
   onToggle,
   onEdit,
+  onLabel,
   onIgnore,
 }: {
   item: StickerItem;
   picked: boolean;
+  labeling: boolean;
   onToggle: () => void;
   onEdit: () => void;
+  onLabel: () => void;
   onIgnore: () => void;
 }) {
   const meta = STATUS_META[item.status] ?? STATUS_META.new;
@@ -416,7 +437,17 @@ function StickerCard({
         </div>
         <div className="mt-1 truncate text-small text-primary">{label || "（无标签）"}</div>
       </button>
-      <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+      {/* 悬浮操作：按钮较多时允许换行，避免被卡片裁掉。 */}
+      <div className="absolute inset-x-1.5 top-1.5 flex flex-wrap justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={onLabel}
+          disabled={labeling}
+          title="用视觉模型给这张表情单独打标"
+          className="rounded-sm bg-accent/15 px-1.5 py-0.5 text-micro text-accent-hover hover:bg-accent/25 disabled:opacity-60"
+        >
+          {labeling ? "打标中" : "AI 打标"}
+        </button>
         {item.status !== "ignored" ? (
           <button
             type="button"

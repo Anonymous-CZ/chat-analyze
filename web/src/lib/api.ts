@@ -162,6 +162,17 @@ export const api = {
       return r.json() as Promise<StickerJob>;
     }),
 
+  // 单张表情打标：悬浮到卡片上点「AI 打标」，同步等模型返回。
+  stickerClassifyOne: (key: string, modelId: string) =>
+    fetch(`/api/stickers/${encodeURIComponent(key)}/classify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId }),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<{ ok: boolean; item: StickerItem }>;
+    }),
+
   stickerClear: () =>
     fetch("/api/stickers/clear", { method: "POST" }).then((r) => r.json()),
 
