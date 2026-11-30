@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chenz/chat-analyze/internal/ai"
+	"github.com/chenz/chat-analyze/internal/index"
 	"github.com/chenz/chat-analyze/internal/sticker"
 )
 
@@ -114,28 +115,49 @@ func (s *Service) StartStickerSync() error {
 //
 // status / minHits / maxHits 来自页面筛选：只处理用户当前看得到的表情，
 // 避免「只看高引用」时仍然把整个库重新打一遍。
-func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int) error {
+func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int, keys []string, withContext bool) error {
 	store := s.assistant.Store()
 	model, apiKey, err := s.classifyModel(modelID)
 	if err != nil {
 		return err
 	}
 
-	items, err := s.stickers.PendingForAI(status, minHits, maxHits, 60)
-	if err != nil {
-		return err
-	}
-	if len(items) == 0 {
-		if status == "reviewed" || status == "ignored" {
-			return errors.New("当前筛选是「已确认 / 已忽略」，没有可打标的表情")
+	var items []sticker.Item
+	if len(keys) > 0 {
+		// 手动勾选：按勾选顺序处理，不再套用页面筛选。
+		for _, k := range keys {
+			if it, ok := s.stickers.Get(k); ok {
+				items = append(items, it)
+			}
 		}
-		if minHits > 0 || maxHits > 0 {
-			return errors.New("当前引用次数筛选下没有待标注的表情，可以放宽筛选或先扫描")
+		if len(items) == 0 {
+			return errors.New("选中的表情都不在库里，先点「扫描表情」")
 		}
-		return errors.New("没有待标注的表情，先点「扫描表情」")
+	} else {
+		items, err = s.stickers.PendingForAI(status, minHits, maxHits, 60)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			if status == "reviewed" || status == "ignored" {
+				return errors.New("当前筛选是「已确认 / 已忽略」，没有可打标的表情")
+			}
+			if minHits > 0 || maxHits > 0 {
+				return errors.New("当前引用次数筛选下没有待标注的表情，可以放宽筛选或先扫描")
+			}
+			return errors.New("没有待标注的表情，先点「扫描表情」")
+		}
 	}
 	if err := s.beginStickerJob("classify", len(items)); err != nil {
 		return err
+	}
+
+	batch := 4
+	var contextFor func(sticker.Item) string
+	if withContext {
+		// 联合上下文时一张一送：上下文必须和图严格对应，混批容易串号。
+		batch = 1
+		contextFor = s.stickerContext
 	}
 
 	client := ai.NewClient(model, apiKey)
@@ -151,7 +173,7 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 			}
 			return client.Vision(ctx, prompt, images)
 		}
-		ok, err := s.stickers.Classify(context.Background(), items, vision, model.Name, 4,
+		ok, err := s.stickers.Classify(context.Background(), items, vision, model.Name, batch, contextFor,
 			func(done, total, okCount int, msg string) {
 				s.updateStickerJob(func(j *StickerJob) {
 					j.Done, j.Total, j.OK, j.Message = done, total, okCount, msg
@@ -163,8 +185,59 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 	return nil
 }
 
+// stickerContext 取这张表情首次出现位置前后的聊天记录，供模型判断语气。
+//
+// 只取文字（表情/图片本身没有文字，占了也没用），最多 20 条 / 1200 字：
+// 打标的主角仍是图片，上下文只是佐料。
+func (s *Service) stickerContext(it sticker.Item) string {
+	if it.SampleSession == "" || it.SampleAt <= 0 {
+		return ""
+	}
+	at := time.UnixMilli(it.SampleAt)
+	f := index.Filter{Source: it.SampleSource, Account: it.SampleAccount}
+	msgs, err := s.idx.RangeMessages(f, it.SampleSession,
+		at.Add(-10*time.Minute).UnixMilli(), at.Add(10*time.Minute).UnixMilli(), 0)
+	if err != nil {
+		return ""
+	}
+
+	lines := make([]string, 0, 20)
+	chars := 0
+	for _, m := range msgs {
+		if len(lines) >= 20 || chars >= 1200 {
+			break
+		}
+		body := strings.TrimSpace(m.Text)
+		if body == "" {
+			body = strings.TrimSpace(m.VoiceText)
+		}
+		if body == "" {
+			continue
+		}
+		who := m.SenderName
+		if m.IsSelf {
+			who = "我"
+		}
+		if who == "" {
+			who = m.SenderID
+		}
+		line := fmt.Sprintf("%s %s：%s", m.SentAt.Format("15:04"), who, truncateRunes(body, 120))
+		lines = append(lines, line)
+		chars += len([]rune(line))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
 // ClassifySticker 给单张表情打标（同步）：点一下等几秒，比排队等整批任务直观。
-func (s *Service) ClassifySticker(ctx context.Context, modelID, key string) (sticker.Item, error) {
+func (s *Service) ClassifySticker(ctx context.Context, modelID, key string, withContext bool) (sticker.Item, error) {
 	if s.StickerJob().Running {
 		return sticker.Item{}, errors.New("已有表情任务在进行，等它结束再单独打标")
 	}
@@ -184,7 +257,11 @@ func (s *Service) ClassifySticker(ctx context.Context, modelID, key string) (sti
 		}
 		return client.Vision(ctx, prompt, images)
 	}
-	updated, err := s.stickers.ClassifyOne(ctx, item, vision, model.Name)
+	ctxText := ""
+	if withContext {
+		ctxText = s.stickerContext(item)
+	}
+	updated, err := s.stickers.ClassifyOne(ctx, item, vision, model.Name, ctxText)
 	if err != nil {
 		return sticker.Item{}, explainVisionError(err)
 	}

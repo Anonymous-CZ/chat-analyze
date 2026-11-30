@@ -46,6 +46,7 @@ func (s *Store) Classify(
 	vision VisionFunc,
 	modelName string,
 	batch int,
+	contextFor func(Item) string,
 	progress func(done, total, ok int, msg string),
 ) (int, error) {
 	if len(items) == 0 {
@@ -86,7 +87,11 @@ func (s *Store) Classify(
 			continue
 		}
 
-		raw, err := vision(ctx, classifyPrompt(len(images)), images)
+		prompt := classifyPrompt(len(images))
+		if contextFor != nil {
+			prompt += contextBlock(valid, contextFor)
+		}
+		raw, err := vision(ctx, prompt, images)
 		if err != nil {
 			return okCount, err
 		}
@@ -123,7 +128,8 @@ func (s *Store) Classify(
 // ClassifyOne 给单张表情打标（页面悬浮按钮用），同步返回写入后的条目。
 //
 // 走和批量一样的提示词与解析逻辑：一次只送一张图，避免模型串号。
-func (s *Store) ClassifyOne(ctx context.Context, it Item, vision VisionFunc, modelName string) (Item, error) {
+// chatContext 非空时一并送给模型，帮助它理解这张表情当时的语气。
+func (s *Store) ClassifyOne(ctx context.Context, it Item, vision VisionFunc, modelName, chatContext string) (Item, error) {
 	if vision == nil {
 		return Item{}, fmt.Errorf("没有可用的视觉模型")
 	}
@@ -131,7 +137,11 @@ func (s *Store) ClassifyOne(ctx context.Context, it Item, vision VisionFunc, mod
 	if err != nil {
 		return Item{}, fmt.Errorf("读取表情文件失败: %w", err)
 	}
-	raw, err := vision(ctx, classifyPrompt(1), []ai.ImagePart{{Data: data, Mime: mime}})
+	prompt := classifyPrompt(1)
+	if strings.TrimSpace(chatContext) != "" {
+		prompt += contextBlock([]Item{it}, func(Item) string { return chatContext })
+	}
+	raw, err := vision(ctx, prompt, []ai.ImagePart{{Data: data, Mime: mime}})
 	if err != nil {
 		return Item{}, err
 	}
@@ -151,6 +161,24 @@ func (s *Store) ClassifyOne(ctx context.Context, it Item, vision VisionFunc, mod
 		return Item{}, fmt.Errorf("表情不存在")
 	}
 	return updated, nil
+}
+
+// contextBlock 把每张表情所在聊天的上下文拼进提示词。
+func contextBlock(items []Item, contextFor func(Item) string) string {
+	var sb strings.Builder
+	sb.WriteString("\n\n下面按顺序给出每张图所在聊天的上下文，用来判断这张表情当时的语气与场景：\n")
+	for i, it := range items {
+		ctx := strings.TrimSpace(contextFor(it))
+		fmt.Fprintf(&sb, "图 %d：", i+1)
+		if ctx == "" {
+			sb.WriteString("（无可用上下文）")
+		} else {
+			sb.WriteString("\n")
+			sb.WriteString(ctx)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
 }
 
 func (s *Store) imageForAI(it Item) ([]byte, string, error) {

@@ -109,6 +109,8 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 
 				if _, ok := s.Get(key); ok {
 					_ = s.Save(key, ext, nil, m.Source, a.URL)
+					// 老库没有首次出现位置时顺手补上（只写一次）。
+					_ = s.SetSample(key, m.Source, m.Account, m.SessionID, m.SentAt)
 					res.Updated++
 					continue
 				}
@@ -116,6 +118,7 @@ func (s *Store) Sync(idx *index.Index, root string) (SyncResult, error) {
 					res.Skipped++
 					continue
 				}
+				_ = s.SetSample(key, m.Source, m.Account, m.SessionID, m.SentAt)
 				res.Added++
 				if strings.HasSuffix(strings.ToLower(ext), ".gif") {
 					res.Animated++

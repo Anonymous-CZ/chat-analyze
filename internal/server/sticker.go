@@ -40,10 +40,14 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 			Status  string `json:"status"`
 			MinHits int    `json:"minHits"`
 			MaxHits int    `json:"maxHits"`
+			// Keys 非空时只处理手动勾选的表情，忽略筛选条件。
+			Keys []string `json:"keys"`
+			// WithContext 为 true 时把表情出现处的聊天记录一并送给模型。
+			WithContext bool `json:"withContext"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
 		// 打标范围与页面筛选一致：只处理当前状态 / 引用次数下的表情。
-		if err := s.svc.StartStickerClassify(in.ModelID, in.Status, in.MinHits, in.MaxHits); err != nil {
+		if err := s.svc.StartStickerClassify(in.ModelID, in.Status, in.MinHits, in.MaxHits, in.Keys, in.WithContext); err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -84,10 +88,11 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 		// 单张打标：页面上悬浮到某个表情点「AI 打标」。同步返回结果，
 		// 不占批量任务的进度条，也不和批量任务抢模型配额（有任务在跑时直接拒绝）。
 		var in struct {
-			ModelID string `json:"modelId"`
+			ModelID     string `json:"modelId"`
+			WithContext bool   `json:"withContext"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
-		item, err := s.svc.ClassifySticker(r.Context(), in.ModelID, parts[0])
+		item, err := s.svc.ClassifySticker(r.Context(), in.ModelID, parts[0], in.WithContext)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

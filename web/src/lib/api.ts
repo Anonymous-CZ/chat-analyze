@@ -152,22 +152,36 @@ export const api = {
     }),
 
   // 打标范围跟随页面筛选：状态 + 引用次数区间。
-  stickerClassify: (modelId: string, status?: string, minHits?: number, maxHits?: number) =>
+  // keys 非空时只处理手动勾选的表情；withContext 会把表情出现处的聊天记录一并送给模型。
+  stickerClassify: (
+    modelId: string,
+    status?: string,
+    minHits?: number,
+    maxHits?: number,
+    opts?: { keys?: string[]; withContext?: boolean },
+  ) =>
     fetch("/api/stickers/classify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelId, status, minHits, maxHits }),
+      body: JSON.stringify({
+        modelId,
+        status,
+        minHits,
+        maxHits,
+        keys: opts?.keys,
+        withContext: opts?.withContext,
+      }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
       return r.json() as Promise<StickerJob>;
     }),
 
   // 单张表情打标：悬浮到卡片上点「AI 打标」，同步等模型返回。
-  stickerClassifyOne: (key: string, modelId: string) =>
+  stickerClassifyOne: (key: string, modelId: string, withContext = false) =>
     fetch(`/api/stickers/${encodeURIComponent(key)}/classify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelId }),
+      body: JSON.stringify({ modelId, withContext }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
       return r.json() as Promise<{ ok: boolean; item: StickerItem }>;

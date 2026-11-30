@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Download, Sparkles, Tag, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
@@ -46,6 +46,16 @@ export function StickersRoute() {
   const [busy, setBusy] = useState("");
   // 单张打标是同步请求：记住是哪张在跑，卡片上显示「打标中…」。
   const [labelingKey, setLabelingKey] = useState("");
+  // 勾选模式：开启后按住鼠标滑过卡片即可连续勾选/取消。
+  const [selectMode, setSelectMode] = useState(
+    () => localStorage.getItem("ca.stickerSelect") === "1",
+  );
+  // 联合上下文：打标时把表情出现处的聊天记录一并送给模型。
+  const [withContext, setWithContext] = useState(
+    () => localStorage.getItem("ca.stickerContext") === "1",
+  );
+  // 拖动过程中要「刷成」的状态（null 表示没在拖）。
+  const dragRef = useRef<boolean | null>(null);
   const [err, setErr] = useState("");
   const [job, setJob] = useState<StickerJob | null>(null);
 
@@ -78,6 +88,28 @@ export function StickersRoute() {
     return () => window.clearInterval(timer);
   }, [running, filter, hitsKey, qc]);
 
+  // 两个开关都记住状态：勾选模式与联合上下文属于使用习惯，不该每次进页面重设。
+  useEffect(() => {
+    localStorage.setItem("ca.stickerSelect", selectMode ? "1" : "0");
+  }, [selectMode]);
+  useEffect(() => {
+    localStorage.setItem("ca.stickerContext", withContext ? "1" : "0");
+  }, [withContext]);
+
+  // 松开鼠标就结束一次「按住划选」。
+  useEffect(() => {
+    const up = () => {
+      dragRef.current = null;
+    };
+    window.addEventListener("mouseup", up);
+    return () => window.removeEventListener("mouseup", up);
+  }, []);
+
+  const setPickedTo = (key: string, on: boolean) =>
+    setPicked((prev) =>
+      on ? (prev.includes(key) ? prev : [...prev, key]) : prev.filter((k) => k !== key),
+    );
+
   const activeModel = useMemo(
     () => models.data?.models.find((m) => m.id === modelId) ?? models.data?.models[0],
     [models.data, modelId],
@@ -95,11 +127,17 @@ export function StickersRoute() {
     setBusy("");
   };
 
-  const runClassify = async () => {
+  const runClassify = async (keys: string[] = []) => {
     setErr("");
     setBusy("classify");
     try {
-      setJob(await api.stickerClassify(activeModel?.id ?? "", filter, hits.min, hits.max));
+      setJob(
+        await api.stickerClassify(activeModel?.id ?? "", filter, hits.min, hits.max, {
+          keys,
+          withContext,
+        }),
+      );
+      if (keys.length > 0) setPicked([]);
       qc.invalidateQueries({ queryKey: ["stickers"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -112,7 +150,7 @@ export function StickersRoute() {
     setErr("");
     setLabelingKey(key);
     try {
-      await api.stickerClassifyOne(key, activeModel?.id ?? "");
+      await api.stickerClassifyOne(key, activeModel?.id ?? "", withContext);
       qc.invalidateQueries({ queryKey: ["stickers"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -210,10 +248,36 @@ export function StickersRoute() {
             {busy === "sync" ? <Spinner className="h-3 w-3" /> : <Tag className="h-3.5 w-3.5" />}
             扫描表情
           </Button>
+          <button
+            type="button"
+            onClick={() => setSelectMode((v) => !v)}
+            title="开启后按住鼠标滑过表情即可连续勾选/取消，勾选后可只打标这些"
+            className={cn(
+              "h-8 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              selectMode
+                ? "bg-accent/12 text-accent-hover"
+                : "text-secondary hover:bg-elevated hover:text-primary",
+            )}
+          >
+            勾选模式
+          </button>
+          <button
+            type="button"
+            onClick={() => setWithContext((v) => !v)}
+            title="打标时把这张表情出现处的聊天记录一并送给模型，帮助判断语气与场景"
+            className={cn(
+              "h-8 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              withContext
+                ? "bg-accent/12 text-accent-hover"
+                : "text-secondary hover:bg-elevated hover:text-primary",
+            )}
+          >
+            联合上下文
+          </button>
           <Button
             variant="primary"
             size="md"
-            onClick={runClassify}
+            onClick={() => runClassify()}
             disabled={
               busy !== "" ||
               running ||
@@ -316,6 +380,16 @@ export function StickersRoute() {
         {picked.length > 0 ? (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-small text-tertiary">已选 {picked.length}</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => runClassify(picked)}
+              disabled={busy !== "" || running || (models.data?.models?.length ?? 0) === 0}
+              title={withContext ? "带上表情出现处的聊天记录一起打标" : "只按图片内容打标"}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              打标选中（{picked.length}）
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => exportZip(picked)} disabled={busy !== ""}>
               <Download className="h-3.5 w-3.5" />
               导出选中
@@ -356,14 +430,28 @@ export function StickersRoute() {
           />
         </Panel>
       ) : (
-        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+        <div
+          className={cn(
+            "mt-4 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3",
+            selectMode && "select-none",
+          )}
+        >
           {items.map((it) => (
             <StickerCard
               key={it.key}
               item={it}
               picked={picked.includes(it.key)}
               labeling={labelingKey === it.key}
+              selectMode={selectMode}
               onToggle={() => toggle(it.key)}
+              onSelectStart={() => {
+                const target = !picked.includes(it.key);
+                dragRef.current = target;
+                setPickedTo(it.key, target);
+              }}
+              onSelectOver={() => {
+                if (dragRef.current !== null) setPickedTo(it.key, dragRef.current);
+              }}
               onEdit={() => setEditing(it)}
               onLabel={() => labelOne(it.key)}
               onIgnore={() => ignoreOne(it.key)}
@@ -399,7 +487,10 @@ function StickerCard({
   item,
   picked,
   labeling,
+  selectMode,
   onToggle,
+  onSelectStart,
+  onSelectOver,
   onEdit,
   onLabel,
   onIgnore,
@@ -407,7 +498,10 @@ function StickerCard({
   item: StickerItem;
   picked: boolean;
   labeling: boolean;
+  selectMode: boolean;
   onToggle: () => void;
+  onSelectStart: () => void;
+  onSelectOver: () => void;
   onEdit: () => void;
   onLabel: () => void;
   onIgnore: () => void;
@@ -420,9 +514,23 @@ function StickerCard({
       className={cn(
         "group relative overflow-hidden rounded-md border bg-panel transition-colors",
         picked ? "border-accent" : "border-line hover:border-line-strong",
+        selectMode && "cursor-crosshair",
       )}
+      onMouseDown={(e) => {
+        if (!selectMode) return;
+        // 阻止文本选择，按住拖动才能连续划过多个卡片。
+        e.preventDefault();
+        onSelectStart();
+      }}
+      onMouseEnter={() => {
+        if (selectMode) onSelectOver();
+      }}
     >
-      <button type="button" onClick={onToggle} className="block w-full p-2 text-left">
+      <button
+        type="button"
+        onClick={selectMode ? undefined : onToggle}
+        className="block w-full p-2 text-left"
+      >
         <div className="flex h-[100px] items-center justify-center rounded-sm bg-inset">
           <img
             src={api.stickerImage(item.key, item.ext)}
@@ -438,7 +546,11 @@ function StickerCard({
         <div className="mt-1 truncate text-small text-primary">{label || "（无标签）"}</div>
       </button>
       {/* 悬浮操作：按钮较多时允许换行，避免被卡片裁掉。 */}
-      <div className="absolute inset-x-1.5 top-1.5 flex flex-wrap justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+      {/* 操作按钮不参与「划选」，否则点 AI 打标会顺手把它勾上。 */}
+      <div
+        className="absolute inset-x-1.5 top-1.5 flex flex-wrap justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
           onClick={onLabel}

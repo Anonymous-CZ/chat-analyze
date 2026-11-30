@@ -49,6 +49,12 @@ type Item struct {
 	Sources   string `json:"sources"`
 	Hits      int    `json:"hits"`
 	UpdatedAt string `json:"updatedAt"`
+
+	// 首次出现的位置：联合上下文打标时回查当时的聊天记录。
+	SampleSource  string `json:"sampleSource,omitempty"`
+	SampleAccount string `json:"sampleAccount,omitempty"`
+	SampleSession string `json:"sampleSession,omitempty"`
+	SampleAt      int64  `json:"sampleAt,omitempty"` // 毫秒时间戳
 }
 
 // Stats 是表情库概览。
@@ -133,13 +139,38 @@ create table if not exists sticker (
 
 	// remote_url 让「消息里的 CDN 地址」能反查回本地缓存的表情图：
 	// 聊天流里那些只有地址、没有本地文件的图片，就能直接显示成表情库里的那张。
-	if _, err := s.db.Exec(`alter table sticker add column remote_url text not null default '';`); err != nil {
-		// 列已存在时 SQLite 会报错，忽略即可。
-		if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			return err
+	for _, ddl := range []string{
+		`alter table sticker add column remote_url text not null default '';`,
+		// 首次出现位置：给「联合上下文」打标回查聊天记录用。
+		`alter table sticker add column sample_source text not null default '';`,
+		`alter table sticker add column sample_account text not null default '';`,
+		`alter table sticker add column sample_session text not null default '';`,
+		`alter table sticker add column sample_at integer not null default 0;`,
+	} {
+		if _, err := s.db.Exec(ddl); err != nil {
+			// 列已存在时 SQLite 会报错，忽略即可。
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return err
+			}
 		}
 	}
-	_, err = s.db.Exec(`create index if not exists idx_sticker_url on sticker(remote_url);`)
+	if _, err := s.db.Exec(`create index if not exists idx_sticker_url on sticker(remote_url);`); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SetSample 记录这张表情第一次出现的位置（会话 + 时间）。
+//
+// 只写一次：sample_at 非 0 就不再覆盖，保证上下文来自真实首次出现处。
+func (s *Store) SetSample(key, source, account, session string, at time.Time) error {
+	if session == "" || at.IsZero() {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`update sticker set sample_source=?, sample_account=?, sample_session=?, sample_at=?
+		where key=? and sample_at=0;`, source, account, session, at.UnixMilli(), key)
 	return err
 }
 
@@ -420,7 +451,9 @@ func (s *Store) SaveAI(key, label string, tags []string, conf float64, model str
 }
 
 const selectCols = `select key, ext, bytes, status, label, tags,
-	ai_label, ai_tags, ai_conf, ai_model, ai_at, sources, hits, updated_at from sticker`
+	ai_label, ai_tags, ai_conf, ai_model, ai_at, sources, hits, updated_at,
+	ifnull(sample_source,''), ifnull(sample_account,''), ifnull(sample_session,''), ifnull(sample_at,0)
+	from sticker`
 
 func scanItem(sc interface{ Scan(...any) error }) (Item, error) {
 	var (
@@ -429,7 +462,8 @@ func scanItem(sc interface{ Scan(...any) error }) (Item, error) {
 		aiRaw   string
 	)
 	err := sc.Scan(&it.Key, &it.Ext, &it.Bytes, &it.Status, &it.Label, &tagsRaw,
-		&it.AILabel, &aiRaw, &it.AIConf, &it.AIModel, &it.AIAt, &it.Sources, &it.Hits, &it.UpdatedAt)
+		&it.AILabel, &aiRaw, &it.AIConf, &it.AIModel, &it.AIAt, &it.Sources, &it.Hits, &it.UpdatedAt,
+		&it.SampleSource, &it.SampleAccount, &it.SampleSession, &it.SampleAt)
 	if err != nil {
 		return Item{}, err
 	}
