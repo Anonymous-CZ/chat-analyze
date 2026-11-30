@@ -1,0 +1,24 @@
+name: hygiene
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  no-real-data:
+    name: 禁止真实聊天数据 / 密钥入库
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查被跟踪的文件
+        run: |
+          bad=$(git ls-files | grep -E \
+            '^(data|data-demo|testdata/real)/|\.(db|db-wal|db-shm|fts\.db|sqlite|sqlite3)$|(^|/)keys\.dat$|^config\.json$|^ai\.json$|^\.env' \
+            || true)
+          if [ -n "$bad" ]; then
+            echo "::error::检测到真实聊天数据或密钥被提交，这些文件必须留在本地："
+            echo "$bad"
+            exit 1
+          fi
+          echo "OK: 未发现真实数据或密钥文件"
