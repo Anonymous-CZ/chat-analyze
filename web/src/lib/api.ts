@@ -233,6 +233,17 @@ export const api = {
 
   transcodeEnv: () => getJSON<TranscodeEnv>("/api/transcode/env"),
 
+  /** 修改缓存位置；传空串恢复默认（数据根旁的 media-cache） */
+  transcodeSetCache: (dir: string) =>
+    fetch("/api/transcode/cache", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir }),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<TranscodeEnv>;
+    }),
+
   transcodeStart: (input: TranscodeStartInput) =>
     fetch("/api/transcode/start", {
       method: "POST",

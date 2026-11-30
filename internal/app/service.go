@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,11 @@ type Config struct {
 	IndexPath string
 	// FFmpegPath 为空时按「程序同级 → PATH」探测。
 	FFmpegPath string
+	// MediaCacheDir 是本次启动显式指定的缓存根目录（CLI -cache）；
+	// 为空时依次使用设置文件、数据根旁的 media-cache。
+	MediaCacheDir string
+	// SettingsPath 为空时用 %APPDATA%\chat-analyze\settings.json（测试可注入）。
+	SettingsPath string
 	// Version 写入 /api/meta，便于排查线上问题。
 	Version string
 	// BuildTime 是构建时间字符串。
@@ -61,6 +67,11 @@ type Service struct {
 	// stickers 是表情库（独立于索引，索引可重建而标注成果要保留）。
 	stickers   *sticker.Store
 	stickerJob stickerJobState
+
+	// settings 是跨会话偏好（缓存位置等），读写都要串行化。
+	settingsMu   sync.Mutex
+	settings     Settings
+	settingsPath string
 }
 
 // New 构造服务：打开索引并做一次增量同步。
@@ -83,12 +94,28 @@ func New(cfg Config) (*Service, error) {
 		return nil, err
 	}
 
-	s := &Service{
-		cfg:     cfg,
-		idx:     idx,
-		media:   media.NewService(cfg.FFmpegPath, media.ImageKey{}),
-		started: time.Now(),
+	settingsPath := cfg.SettingsPath
+	if settingsPath == "" {
+		settingsPath = DefaultSettingsPath()
 	}
+	settings := loadSettings(settingsPath)
+	cacheDir := strings.TrimSpace(cfg.MediaCacheDir)
+	if cacheDir == "" {
+		cacheDir = settings.MediaCacheDir
+	}
+	if cacheDir == "" {
+		cacheDir = DefaultMediaCacheDir(cfg.DataRoot)
+	}
+
+	s := &Service{
+		cfg:          cfg,
+		idx:          idx,
+		media:        media.NewService(cfg.FFmpegPath, media.ImageKey{}),
+		started:      time.Now(),
+		settings:     settings,
+		settingsPath: settingsPath,
+	}
+	s.media.SetCacheDir(cacheDir)
 	s.assistant, err = ai.NewAssistant(idx)
 	if err != nil {
 		idx.Close()

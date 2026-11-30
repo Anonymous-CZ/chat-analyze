@@ -68,6 +68,7 @@ func (s *Server) routes() {
 
 	// 补转码：只写本机缓存，不改归档。
 	route("/api/transcode/env", s.handleTranscodeEnv, http.MethodGet)
+	route("/api/transcode/cache", s.handleTranscodeCache, http.MethodPost)
 	route("/api/transcode/start", s.handleTranscodeStart, http.MethodPost)
 	route("/api/transcode/events", s.handleTranscodeEvents, http.MethodGet)
 	route("/api/transcode/cancel", s.handleTranscodeCancel, http.MethodPost)

@@ -105,6 +105,7 @@ func usage() {
 通用参数:
   -data <目录>                归档根目录（默认 ./data）
   -ffmpeg <路径>              指定 ffmpeg
+  -cache <目录>               媒体转码缓存目录（默认数据根旁的 media-cache）
   -manual <路径>              手工指定账号数据目录
 `)
 }
@@ -113,6 +114,7 @@ type commonFlags struct {
 	data     string
 	out      string
 	ffmpeg   string
+	cache    string
 	manual   string
 	full     bool
 	addr     string
@@ -130,6 +132,7 @@ func bindCommon(fs *flag.FlagSet) *commonFlags {
 	fs.StringVar(&c.data, "data", "data", "归档根目录")
 	fs.StringVar(&c.out, "out", "", "导出输出目录（默认同 -data）")
 	fs.StringVar(&c.ffmpeg, "ffmpeg", "", "ffmpeg 路径")
+	fs.StringVar(&c.cache, "cache", "", "媒体转码缓存目录（默认数据根旁的 media-cache）")
 	fs.StringVar(&c.manual, "manual", "", "手工指定账号数据目录")
 	fs.StringVar(&c.filter, "account", "", "只处理指定账号")
 	fs.BoolVar(&c.full, "full", false, "全量导出（忽略增量水位）")
@@ -275,7 +278,7 @@ func cmdExport(args []string) error {
 	}
 
 	if c.stickers && !snapshot {
-		runStickerFetch(ctx, out, c.ffmpeg)
+		runStickerFetch(ctx, out, c.ffmpeg, c.cache)
 	}
 	return nil
 }
@@ -292,8 +295,13 @@ func splitSessions(s string) []string {
 }
 
 // runStickerFetch 导出后立刻抓表情：CDN 地址带签名，晚几天就失效。
-func runStickerFetch(ctx context.Context, dataRoot, ffmpeg string) {
-	svc, err := app.New(app.Config{DataRoot: dataRoot, FFmpegPath: ffmpeg, Version: version})
+func runStickerFetch(ctx context.Context, dataRoot, ffmpeg, cacheDir string) {
+	svc, err := app.New(app.Config{
+		DataRoot:      dataRoot,
+		FFmpegPath:    ffmpeg,
+		MediaCacheDir: cacheDir,
+		Version:       version,
+	})
 	if err != nil {
 		fmt.Println("  跳过表情下载：", err)
 		return
@@ -342,10 +350,11 @@ func cmdServe(args []string, oneShot bool) error {
 	}
 
 	svc, err := app.New(app.Config{
-		DataRoot:   dataRoot,
-		FFmpegPath: c.ffmpeg,
-		Version:    version,
-		BuildTime:  buildTime,
+		DataRoot:      dataRoot,
+		FFmpegPath:    c.ffmpeg,
+		MediaCacheDir: c.cache,
+		Version:       version,
+		BuildTime:     buildTime,
 	})
 	if err != nil {
 		return err

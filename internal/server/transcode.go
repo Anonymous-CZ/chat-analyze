@@ -12,6 +12,22 @@ func (s *Server) handleTranscodeEnv(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.svc.TranscodeEnvInfo())
 }
 
+// handleTranscodeCache 修改按需转码的缓存目录并持久化。
+func (s *Server) handleTranscodeCache(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return
+	}
+	if _, err := s.svc.SetMediaCacheDir(req.Dir); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.svc.TranscodeEnvInfo())
+}
+
 func (s *Server) handleTranscodeStart(w http.ResponseWriter, r *http.Request) {
 	var req app.TranscodeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {

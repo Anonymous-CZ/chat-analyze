@@ -109,8 +109,14 @@ producer（分页读库）→ 有界 jobs → N 个 worker（解密/转码/下�
 ### 媒体缓存与归档分离
 
 「稍后转码」不写归档：导出时保留 `.wxgf`，`/media/<source>/<account>/<path>` 首次读取时
-调 ffmpeg 转成 JPEG，写到 `%LOCALAPPDATA%\chat-analyze\media-cache\wxgf`（按归档绝对路径的
-md5 命名，mtime 失效）。会话页与设置页的「补转码」只是提前把缓存填好：
+调 ffmpeg 转成 JPEG，写到 `缓存根/wxgf`（按归档绝对路径的 md5 命名，mtime 失效）。
+
+缓存根默认是**数据根的兄弟目录** `media-cache`（`<app>/data` → `<app>/media-cache`），
+跟着归档一起备份/清理；设置页可以改成别的目录，覆盖值持久化在
+`%APPDATA%\chat-analyze\settings.json`，CLI 可用 `-cache` 临时指定。
+改目录只影响之后的转码，旧缓存不会自动搬走。
+
+会话页与设置页的「补转码」只是提前把缓存填好：
 
 - 归档 `messages.jsonl` / `manifest.json` 的语义不变，删除缓存不影响数据；
 - 中断补转码最坏是少几张缓存，不会出现「归档里一半 jpg 一半 wxgf」的坏状态；

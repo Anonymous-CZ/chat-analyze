@@ -15,15 +15,18 @@ import (
 
 var wxgfCacheMu sync.Mutex
 
-func wxgfCacheDir() string {
+// defaultCacheRoot 是未配置缓存目录时的兜底位置（应用层会显式配置成
+// 数据根旁的 media-cache；这里只保证 media 包单独使用时也能工作）。
+func defaultCacheRoot() string {
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
-		return filepath.Join(dir, "chat-analyze", "media-cache", "wxgf")
+		return filepath.Join(dir, "chat-analyze", "media-cache")
 	}
-	return filepath.Join(os.TempDir(), "chat-analyze-wxgf-cache")
+	return filepath.Join(os.TempDir(), "chat-analyze-media-cache")
 }
 
-// WxgfCacheDir 返回按需转码缓存目录，供界面展示（可随时删除，重转只需算力）。
-func WxgfCacheDir() string { return wxgfCacheDir() }
+func (s *Service) wxgfCacheDir() string {
+	return filepath.Join(s.CacheDir(), "wxgf")
+}
 
 // WxgfJPEG 把归档里的 .wxgf 转成 JPEG，带磁盘缓存。
 func (s *Service) WxgfJPEG(srcPath string) ([]byte, error) {
@@ -36,7 +39,7 @@ func (s *Service) WxgfJPEG(srcPath string) ([]byte, error) {
 	}
 
 	sum := md5.Sum([]byte(srcPath))
-	cache := filepath.Join(wxgfCacheDir(), hex.EncodeToString(sum[:])+".jpg")
+	cache := filepath.Join(s.wxgfCacheDir(), hex.EncodeToString(sum[:])+".jpg")
 	if cst, err := os.Stat(cache); err == nil && cst.Size() > 0 && !cst.ModTime().Before(st.ModTime()) {
 		return os.ReadFile(cache)
 	}

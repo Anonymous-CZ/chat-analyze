@@ -1,13 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImageDown, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { TranscodeSnapshot } from "../lib/types";
-import { Button, Panel, Select, Spinner } from "./ui";
+import { Button, Input, Panel, Select, Spinner } from "./ui";
 
 // MediaCachePanel 是「整个账号补转码」的入口：只写本机缓存，
-// 适合导出时选了「稍后按需转码」、又不想逐个会话点一遍的情况。
+// 缓存位置默认在数据根旁（<app>/media-cache），也可以自己改。
 export function MediaCachePanel() {
+  const qc = useQueryClient();
   const env = useQuery({ queryKey: ["transcode-env"], queryFn: api.transcodeEnv });
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
 
@@ -18,10 +19,20 @@ export function MediaCachePanel() {
   const [note, setNote] = useState("");
   const sinceRef = useRef(0);
 
+  const [cacheInput, setCacheInput] = useState("");
+  const [cacheNote, setCacheNote] = useState("");
+  const [cacheErr, setCacheErr] = useState("");
+  const [savingCache, setSavingCache] = useState(false);
+
   useEffect(() => {
     if (pick || list.length === 0) return;
     setPick(`${list[0].source}:${list[0].account}`);
   }, [list, pick]);
+
+  // 环境信息加载/保存后同步输入框。
+  useEffect(() => {
+    if (env.data?.cacheDir) setCacheInput(env.data.cacheDir);
+  }, [env.data?.cacheDir]);
 
   const running = snap?.running ?? false;
 
@@ -70,9 +81,26 @@ export function MediaCachePanel() {
     }
   };
 
+  // 保存缓存位置；传空串 = 恢复默认（数据根旁的 media-cache）。
+  const saveCache = async (dir: string) => {
+    setCacheErr("");
+    setCacheNote("");
+    setSavingCache(true);
+    try {
+      await api.transcodeSetCache(dir);
+      await qc.invalidateQueries({ queryKey: ["transcode-env"] });
+      setCacheNote(dir.trim() ? "已保存，之后的转码写入新位置" : "已恢复默认位置");
+    } catch (e) {
+      setCacheErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingCache(false);
+    }
+  };
+
   const total = snap?.total ?? 0;
   const finished = (snap?.done ?? 0) + (snap?.failed ?? 0);
   const percent = total > 0 ? Math.min(100, Math.round((finished / total) * 100)) : 0;
+  const defaultDir = env.data?.defaultCacheDir ?? "";
 
   return (
     <Panel className="mt-4 p-5">
@@ -137,9 +165,54 @@ export function MediaCachePanel() {
       {err ? <p className="mt-2 text-micro text-danger">{err}</p> : null}
       {note && !running ? <p className="mt-2 text-micro text-success">{note}</p> : null}
 
-      <p className="mt-3 break-all text-micro text-tertiary">
-        缓存位置：{env.data?.cacheDir ?? "—"}。删除缓存不影响归档，只是下次查看要重新转码。
-      </p>
+      <div className="mt-4 border-t border-line pt-3">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <span className="text-small text-secondary">缓存位置</span>
+          <span className="text-micro text-tertiary">
+            {env.isLoading
+              ? "读取中…"
+              : env.isError
+                ? "读取失败，可重新输入"
+                : defaultDir
+                  ? `默认 ${defaultDir}`
+                  : ""}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            className="min-w-[240px] flex-1"
+            value={cacheInput}
+            onChange={(e) => setCacheInput(e.target.value)}
+            placeholder={defaultDir || "例如 D:\\chat-cache"}
+            disabled={savingCache || running}
+            spellCheck={false}
+          />
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={() => saveCache(cacheInput)}
+            disabled={savingCache || running || !cacheInput.trim()}
+          >
+            {savingCache ? "保存中…" : "保存"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={() => saveCache("")}
+            disabled={savingCache || running}
+            title={defaultDir ? `恢复为 ${defaultDir}` : "恢复默认位置"}
+          >
+            恢复默认
+          </Button>
+        </div>
+        <p className="mt-1.5 text-micro text-tertiary">
+          默认放在数据根旁边的 media-cache，方便跟归档一起备份/清理；建议填绝对路径
+          （相对路径按程序启动目录解析）。修改只影响之后的转码，旧缓存不会自动搬走；
+          删除缓存不影响归档，只是下次查看要重新转码。
+        </p>
+        {cacheErr ? <p className="mt-1.5 text-micro text-danger">{cacheErr}</p> : null}
+        {cacheNote ? <p className="mt-1.5 text-micro text-success">{cacheNote}</p> : null}
+      </div>
     </Panel>
   );
 }

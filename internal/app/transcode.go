@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/chenz/chat-analyze/internal/archive"
-	"github.com/chenz/chat-analyze/internal/media"
 	"github.com/chenz/chat-analyze/internal/model"
 	"github.com/chenz/chat-analyze/internal/source"
 )
@@ -29,8 +28,10 @@ type TranscodeRequest struct {
 // TranscodeEnv 是补转码面板需要的环境信息。
 type TranscodeEnv struct {
 	CacheDir string `json:"cacheDir"`
-	FFmpegOK bool   `json:"ffmpegOk"`
-	Running  bool   `json:"running"`
+	// DefaultCacheDir 是数据根旁的默认位置，界面「恢复默认」用。
+	DefaultCacheDir string `json:"defaultCacheDir"`
+	FFmpegOK        bool   `json:"ffmpegOk"`
+	Running         bool   `json:"running"`
 }
 
 // TranscodeEvent 是补转码进度流里的一条事件。
@@ -79,9 +80,10 @@ func (s *Service) TranscodeEnvInfo() TranscodeEnv {
 	running := s.tjob.running
 	s.tjob.mu.Unlock()
 	return TranscodeEnv{
-		CacheDir: media.WxgfCacheDir(),
-		FFmpegOK: s.media.FF.Available(),
-		Running:  running,
+		CacheDir:        s.MediaCacheDir(),
+		DefaultCacheDir: s.DefaultMediaCacheDirFor(),
+		FFmpegOK:        s.media.FF.Available(),
+		Running:         running,
 	}
 }
 
@@ -130,7 +132,7 @@ func (s *Service) StartTranscode(req TranscodeRequest) error {
 		SessionID: req.SessionID,
 		Phase:     "scan",
 		Message:   "正在查找未转码的图片…",
-		CacheDir:  media.WxgfCacheDir(),
+		CacheDir:  s.MediaCacheDir(),
 		StartedAt: time.Now(),
 	}
 	s.tjob.mu.Unlock()

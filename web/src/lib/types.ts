@@ -277,6 +277,8 @@ export interface ExportSessionList {
 
 export interface TranscodeEnv {
   cacheDir: string;
+  /** 数据根旁的默认位置（「恢复默认」用） */
+  defaultCacheDir: string;
   ffmpegOk: boolean;
   running: boolean;
 }

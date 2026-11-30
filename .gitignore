@@ -19,6 +19,7 @@
 /data/
 /data-demo/
 /logs/
+/media-cache/
 *.log
 *.fts.db
 *.fts.db-shm

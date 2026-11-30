@@ -48,6 +48,28 @@ type Service struct {
 
 	mu       sync.Mutex
 	inflight map[string]*storeCall
+
+	cacheMu  sync.RWMutex
+	cacheDir string
+}
+
+// SetCacheDir 设置按需转码缓存的根目录（文件落在 <dir>/wxgf 下）。
+// 传空串表示使用默认位置。
+func (s *Service) SetCacheDir(dir string) {
+	s.cacheMu.Lock()
+	s.cacheDir = dir
+	s.cacheMu.Unlock()
+}
+
+// CacheDir 返回缓存根目录；未配置时退回系统用户缓存目录。
+func (s *Service) CacheDir() string {
+	s.cacheMu.RLock()
+	dir := s.cacheDir
+	s.cacheMu.RUnlock()
+	if dir != "" {
+		return dir
+	}
+	return defaultCacheRoot()
 }
 
 // storeCall 是一次「同一源文件」转换的在途结果。
