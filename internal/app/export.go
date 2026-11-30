@@ -73,13 +73,17 @@ type ExportSnapshot struct {
 	// Step/Steps 是「当前账号」内部的会话进度（第几个会话 / 共几个）。
 	// 只导出 1~2 个账号时，光看账号计数会长时间停在同一个百分比，
 	// 前端用这两个值把进度条做细；阶段不是 parse 时保持 0。
-	Step      int       `json:"step,omitempty"`
-	Steps     int       `json:"steps,omitempty"`
-	Phase     string    `json:"phase,omitempty"`
-	Message   string    `json:"message,omitempty"`
-	StartedAt time.Time `json:"startedAt,omitempty"`
-	EndedAt   time.Time `json:"endedAt,omitempty"`
-	NextID    int       `json:"nextId"`
+	Step  int `json:"step,omitempty"`
+	Steps int `json:"steps,omitempty"`
+	// AccountProgress 是当前账号的完成度 0..1，按「密钥 / 解密 / 会话 / 提交」
+	// 加权折算。不能直接拿 Step 当完成度：parse 事件是在会话开始时发出的
+	// （Current 是 1-based），单会话导出会一上来就 100%。
+	AccountProgress float64   `json:"accountProgress,omitempty"`
+	Phase           string    `json:"phase,omitempty"`
+	Message         string    `json:"message,omitempty"`
+	StartedAt       time.Time `json:"startedAt,omitempty"`
+	EndedAt         time.Time `json:"endedAt,omitempty"`
+	NextID          int       `json:"nextId"`
 	// Partial 表示本次是「按会话导出」产生的片段快照，不并入主索引。
 	Partial bool `json:"partial,omitempty"`
 }
@@ -191,6 +195,43 @@ func (s *Service) StartExport(req ExportRequest) error {
 
 	go s.runExport(ctx, req, dest, snapshot)
 	return nil
+}
+
+// accountProgress 把单账号的导出阶段折算成 0..1 的完成度。
+//
+// 不能直接拿「第几个会话」当完成度：parse 事件在会话开始时发出（Current 是
+// 1-based），单会话导出会一上来就 100%，然后提交阶段又掉回 0，进度条来回跳。
+// 这里给各阶段固定权重：密钥 2% / 解密到 32% / 会话到 92% / 收尾 98%，
+// 账号真正完成时由上层把 done 计入总分。
+func accountProgress(p model.Progress, steps int) float64 {
+	switch p.Phase {
+	case "keys":
+		return 0.02
+	case "decrypt":
+		if p.Total > 0 {
+			return 0.03 + 0.29*float64(p.Current)/float64(p.Total)
+		}
+		return 0.20
+	case "parse":
+		if p.Total > 0 {
+			done := p.Current - 1
+			if done < 0 {
+				done = 0
+			}
+			return 0.32 + 0.60*float64(done)/float64(p.Total)
+		}
+		return 0.32
+	case "media":
+		// 附件事件只带累计数量、没有总数。单会话导出时没有「第几个会话」
+		// 可以推进，就用附件数做一条渐近曲线给点反馈（最多到 87%）。
+		if steps == 1 && p.Current > 0 {
+			return 0.32 + 0.55*(1-1/(1+float64(p.Current)/300))
+		}
+		return 0.32
+	case "done":
+		return 0.98
+	}
+	return 0
 }
 
 // SpeedWorkers 把界面档位映射成媒体并发数。
@@ -344,6 +385,7 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 		s.job.snap.Current = key
 		// 换账号时清空上一个账号的会话进度，否则进度条会从 100% 往回掉。
 		s.job.snap.Step, s.job.snap.Steps = 0, 0
+		s.job.snap.AccountProgress = 0
 		s.job.snap.Phase = "start"
 		s.job.snap.Message = fmt.Sprintf("开始导出 %s", acc.DisplayName)
 		s.job.mu.Unlock()
@@ -370,6 +412,9 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 				s.job.snap.Step = p.Current
 				s.job.snap.Steps = p.Total
 			}
+			if frac := accountProgress(p, s.job.snap.Steps); frac > s.job.snap.AccountProgress {
+				s.job.snap.AccountProgress = frac
+			}
 			s.job.mu.Unlock()
 			s.emit(kind, key, p.Err, p)
 		})
@@ -381,8 +426,9 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 
 		s.job.mu.Lock()
 		s.job.snap.Done++
-		// 账号已完成，会话进度归零，避免前端把它重复加到整体百分比里。
+		// 账号已完成，账号内进度归零，避免前端把它重复加到整体百分比里。
 		s.job.snap.Step, s.job.snap.Steps = 0, 0
+		s.job.snap.AccountProgress = 0
 		s.job.mu.Unlock()
 		msg := fmt.Sprintf("完成：%d 个会话 / %d 条消息 / %d 个附件",
 			manifest.Sessions, manifest.Messages, manifest.Attachments)
@@ -404,6 +450,7 @@ func (s *Service) countFailed(key, msg string) {
 	s.job.mu.Lock()
 	s.job.snap.Failed++
 	s.job.snap.Step, s.job.snap.Steps = 0, 0
+	s.job.snap.AccountProgress = 0
 	s.job.mu.Unlock()
 	if msg == "" {
 		msg = "导出失败"

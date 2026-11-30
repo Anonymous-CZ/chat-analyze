@@ -51,13 +51,13 @@ export function ExportRoute() {
   // 导出到当前数据根 = 合并进主归档；改到别的目录才是独立快照。
   const mergeMode = scope === "sessions" && samePathLike(opts.dest, env.data?.dataRoot ?? "");
 
-  // 账号只有一两个时，光用 done/total 会让进度条长时间停在同一格；
-  // 把当前账号的会话进度折算进来，进度条才会跟着「一个个聊天」推进。
+  // 账号只有一两个时，光用 done/total 会让进度条长时间停在同一格。
+  // accountProgress 由后端按阶段加权给出（解密 / 会话 / 收尾），
+  // 不能再用 step/steps：parse 事件在会话开始时发，单会话会直接 100%。
   const ratio = useMemo(() => {
     if (!snap || snap.total <= 0) return 0;
-    const steps = snap.steps ?? 0;
-    const inFlight = snap.phase === "parse" && steps > 0 ? (snap.step ?? 0) / steps : 0;
-    return Math.min(1, (snap.done + snap.failed + inFlight) / snap.total);
+    const inAccount = snap.accountProgress ?? 0;
+    return Math.min(1, (snap.done + snap.failed + inAccount) / snap.total);
   }, [snap]);
   const stageText = running ? phaseLabel(snap?.phase) : "";
 

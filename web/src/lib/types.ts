@@ -231,6 +231,8 @@ export interface ExportSnapshot {
   /** 当前账号内的会话进度（第几个 / 共几个）；阶段不是解析时为 0 */
   step?: number;
   steps?: number;
+  /** 当前账号的完成度 0..1（按阶段加权），比 step/steps 更适合画进度条 */
+  accountProgress?: number;
   phase?: string;
   message?: string;
   startedAt?: string;
