@@ -64,6 +64,8 @@ export interface Message {
   isSelf?: boolean;
   kind: string;
   text?: string;
+  /** 聊天软件自带的「语音转文字」结果（仅当本地库确实保存时才有） */
+  voiceText?: string;
   quote?: Quote;
   attachments?: Attachment[];
   extra?: Record<string, string>;

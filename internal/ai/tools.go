@@ -164,11 +164,8 @@ func (a *Assistant) execTool(name, rawArgs string) (string, error) {
 			if m.IsSelf {
 				who = "我"
 			}
-			body := m.Text
-			if body == "" {
-				body = m.Kind.Placeholder()
-			}
-			sb.WriteString(fmt.Sprintf("[%s] %s：%s\n", m.SentAt.Format("2006-01-02 15:04"), who, body))
+			fmt.Fprintf(&sb, "[%s] %s：%s\n",
+				m.SentAt.Format("2006-01-02 15:04"), who, m.DisplayText())
 		}
 		return sb.String(), nil
 
@@ -194,10 +191,7 @@ func formatHit(h index.Hit) string {
 	if h.Message.IsSelf {
 		who = "我"
 	}
-	body := h.Message.Text
-	if body == "" {
-		body = h.Message.Kind.Placeholder()
-	}
+	body := h.Message.DisplayText()
 	return fmt.Sprintf("- [%s] %s | %s：%s\n", h.Message.SentAt.Format("2006-01-02 15:04"), h.SessionName, who, truncate(body, 200))
 }
 

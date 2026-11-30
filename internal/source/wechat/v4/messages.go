@@ -136,6 +136,16 @@ func (r *Reader) wrapMessage(table, shard, talker string, isGroup bool, rr rawRo
 	if m.IsSelf {
 		m.Extra["wechat:self"] = "1"
 	}
+	// 只有语音需要关联 media_*.db；其它类型不写，避免给百万级消息平白加字段。
+	if m.Kind == model.KindVoice {
+		m.Extra["wechat:localId"] = strconv.FormatInt(rr.localID, 10)
+		if rr.serverID > 0 {
+			m.Extra["wechat:serverId"] = strconv.FormatInt(rr.serverID, 10)
+		}
+		if rr.createAt > 0 {
+			m.Extra["wechat:createTime"] = strconv.FormatInt(rr.createAt, 10)
+		}
+	}
 	return m
 }
 

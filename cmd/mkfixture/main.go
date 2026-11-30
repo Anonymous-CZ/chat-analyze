@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"image"
@@ -20,6 +21,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/git-jiadong/go-lame"
 
 	"github.com/chenz/chat-analyze/internal/archive"
 	"github.com/chenz/chat-analyze/internal/model"
@@ -104,6 +107,24 @@ func buildWechat(root string) error {
 				}
 				msg.Attachments = []model.Attachment{{Type: "sticker", Path: rel, Mime: "image/png"}}
 			}
+			if j == 1 && i < 2 {
+				// 语音：i==0 模拟「本地库保存过转文字」，i==1 只有音频。
+				// 两条都要有真正能播放的 MP3，否则演示里点开是坏的。
+				msg.Kind = model.KindVoice
+				msg.Text = ""
+				if mp3 := sampleMP3(); len(mp3) > 0 {
+					rel := fmt.Sprintf("attachments/voices/demo-%d.mp3", i)
+					if err := w.WriteAttachmentBytes(rel, mp3); err != nil {
+						return err
+					}
+					msg.Attachments = []model.Attachment{{
+						Type: "voice", Path: rel, Mime: "audio/mpeg", Duration: 1,
+					}}
+					if i == 0 {
+						msg.VoiceText = "这条语音是合成的静音，用来演示转文字展示与检索。"
+					}
+				}
+			}
 			if err := w.WriteMessage(msg); err != nil {
 				return err
 			}
@@ -168,6 +189,25 @@ func sampleText(i, j int) string {
 		"好，我这边同步更新一下文档里的目录结构说明。",
 	}
 	return pool[(i+j)%len(pool)]
+}
+
+// sampleMP3 生成 1 秒静音 MP3（24kHz 单声道），供演示归档直接播放。
+func sampleMP3() []byte {
+	var buf bytes.Buffer
+	w := lame.NewWriter(&buf)
+	w.Encoder.SetInSamplerate(24000)
+	w.Encoder.SetOutSamplerate(24000)
+	w.Encoder.SetNumChannels(1)
+	w.Encoder.SetQuality(5)
+	w.Encoder.InitParams()
+	// 1 秒 16-bit 单声道静音。
+	if _, err := w.Write(make([]byte, 24000*2)); err != nil {
+		return nil
+	}
+	if err := w.Close(); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 func samplePNG(i, j int) []byte {

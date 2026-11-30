@@ -143,6 +143,10 @@ func renderMessage(m model.Message, includeMedia bool, describe func(model.Messa
 		who = "我"
 	}
 	body := m.Text
+	// 语音消息正文为空，但本地库若存了微信的转写，就把它当内容交给模型。
+	if body == "" && m.VoiceText != "" {
+		body = m.VoiceText
+	}
 
 	// 图片/表情本身没有文字，但表情库有标签时把它写进上下文，
 	// 否则模型只能看到「[表情]」，完全不知道自己错过了什么。

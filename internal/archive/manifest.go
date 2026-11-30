@@ -23,7 +23,11 @@ import (
 // 演进规则：
 //   - 只增字段 → +1（次版本），旧程序读到新归档要能忽略未知字段继续读；
 //   - 改语义 / 删字段 / 改目录 → +10（主版本），旧程序必须拒绝并提示升级。
-const SchemaVersion = 1
+//
+// 2: Message 新增 voiceText（语音转写文本，仅当来源本地库保存时才写）；
+//
+//	语音附件开始填 duration。均为可选字段，旧归档不受影响。
+const SchemaVersion = 2
 
 // ToolName 写入归档，便于排查「哪版程序产出的数据」。
 const ToolName = "chat-analyze"

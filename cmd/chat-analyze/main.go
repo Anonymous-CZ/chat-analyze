@@ -1,4 +1,4 @@
-// Command chat-analyze 是唯一入口：list / keys / export / serve / up / doctor。
+// Command chat-analyze 是唯一入口：list / keys / export / serve / up / doctor / probe。
 package main
 
 import (
@@ -59,6 +59,8 @@ func main() {
 		err = cmdServe(args, true)
 	case "doctor":
 		err = cmdDoctor(args)
+	case "probe":
+		err = cmdProbe(args)
 	case "version", "-v", "--version":
 		fmt.Printf("chat-analyze %s (built %s)\n", version, buildTime)
 	case "help", "-h", "--help":
@@ -98,6 +100,7 @@ func usage() {
   serve   [-data 目录]        启动本地查询服务
   up      [-data 目录]        一键启动：自动找数据、建索引、开浏览器
   doctor                      环境自检
+  probe   [-account 名字]     语音库探针：确认 4.x 语音位置与是否保存转写文本
 
 通用参数:
   -data <目录>                归档根目录（默认 ./data）

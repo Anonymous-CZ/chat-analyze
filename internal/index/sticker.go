@@ -13,7 +13,7 @@ func (x *Index) KindMessages(kind string, limit int) ([]model.Message, error) {
 		limit = 200000
 	}
 	query := `select source, account, id, session_id, seq, sent_at, ifnull(sender_id,''),
-	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''),
+	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''), ifnull(voice_text,''),
 	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
 	          from msg where kind = ? order by sent_at desc limit ?;`
 	return x.scanMessages(query, kind, limit)

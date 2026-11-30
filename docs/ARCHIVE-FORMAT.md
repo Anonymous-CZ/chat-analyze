@@ -43,7 +43,7 @@
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "source": "wechat",
   "account": "wxid_abc",
   "displayName": "我的微信",
@@ -74,6 +74,8 @@
 | `wechat:kind` | `v3` / `v4`，微信导出时的数据形态 |
 | `wechat:mediaFailed` | 无法还原的附件数量（缺密钥、ffmpeg 失败等） |
 | `wechat:mediaDeferred` | 因「稍后按需转码」而没有转成 JPEG 的图片数量 |
+| `wechat:voiceMissing` | 找不到音频（未缓存）或 SILK 解码失败的语音条数；不影响导出继续 |
+| `wechat:voiceText` | 携带了来源自带转写文本的语音条数（本地库没有转写时不出现） |
 | `partial` | 早期片段快照会带 `"1"`（不并入主索引）；现在按会话导出默认合并，只有导出到别的目录才生成快照 |
 | `import:rev` | 补充导入版本号，索引指纹包含它 |
 
@@ -97,6 +99,11 @@
   存在 `message_N.db`，`local_id` 只在分片内唯一，ID 必须把分片信息带上；
 - `seq` 单调递增，无原生序列时用「秒级时间戳 * 1000 + 序号」；
 - `text` **必须已归一化为纯文本**：XML、appmsg、卡片、引用都要摊平，前端与 AI 不处理私有格式；
+- `voiceText` 是**聊天软件自己产生的**语音转写文本，只在来源本地库确实保存时才写（可缺省）。
+  它与 `text` 严格分离：语音消息的 `text` 恒为空，`kind` 仍是 `voice`，统计口径不变；
+  但索引会把它并入全文检索，AI 上下文也会读；
+- 语音附件统一为 `type: "voice"`、`mime: "audio/mpeg"`，`duration` 存秒（来源给毫秒时四舍五入）；
+  找不到音频时不写附件，前端回退为 `[语音]` 占位；
 - `quote.text` 同样必须是纯文本：微信的 `refermsg/content` 往往是一整段 `<msg>` XML，
   适配器必须取 `appmsg/title`、`des` 或类型占位符（见 `wxmsg.QuoteText`），不得原样落盘；
 - `attachments[].path` 必须是归档内相对 POSIX 路径，禁止绝对路径与 `..`（写入和读取两侧都校验）；
@@ -140,6 +147,9 @@ JSON 按 `{format,version,platform,self,sessions[].messages[]}` 解析，最终�
 
 `Manifest.Validate()` 实现该规则：`schemaVersion > 程序版本` 报「请升级」，
 `< 程序版本 - 9` 报「请重新导出」。
+
+当前版本 **2**：仅新增 `Message.voiceText`（可缺省）与语音附件的 `duration` 字段，
+旧程序读新归档只会忽略未知字段；新程序读旧归档不受影响。
 
 ## 扩展一个新来源
 

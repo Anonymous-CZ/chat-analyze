@@ -137,6 +137,17 @@ func parseContent(m *model.Message, packed []byte, r *Reader) {
 			})
 		}
 
+	case model.KindVoice:
+		// 语音正文是 XML，音频本体在 media_*.db 的 VoiceInfo 里。
+		// 必须清空正文：否则这串 XML 会进全文索引和 AI 上下文（界面不渲染它，很难发现）。
+		m.Text = ""
+		if ms := voiceLengthMs(doc); ms > 0 {
+			if m.Extra == nil {
+				m.Extra = map[string]string{}
+			}
+			m.Extra["wechat:voiceMs"] = strconv.Itoa(ms)
+		}
+
 	case model.KindCall:
 		m.Text = doc.Val("/voipmsg/VoIPBubbleMsg/msg")
 
@@ -312,6 +323,23 @@ func sysMsgText(doc *wxmsg.Node) string {
 		return strings.TrimSpace(result)
 	}
 	return root.InnerText()
+}
+
+// voiceLengthMs 从 voicemsg 节点取语音时长（毫秒）。
+//
+// 不同版本分别用 length / voicelength / playlength，值都是毫秒；
+// 取不到返回 0，交给前端只显示播放器。
+func voiceLengthMs(doc *wxmsg.Node) int {
+	for _, attr := range []string{"length", "voicelength", "playlength"} {
+		raw := strings.TrimSpace(doc.Attribute("/msg/voicemsg", attr))
+		if raw == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
 }
 
 func nonEmpty(vals ...string) []string {

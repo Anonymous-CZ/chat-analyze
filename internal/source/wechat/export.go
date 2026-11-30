@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chenz/chat-analyze/internal/archive"
@@ -23,6 +25,23 @@ import (
 	"github.com/chenz/chat-analyze/internal/source/wechat/v3"
 	"github.com/chenz/chat-analyze/internal/source/wechat/v4"
 )
+
+// voiceProvider 是「取语音字节」的包内契约：v3/v4 各自实现，导出层不感知版本。
+//
+// 之所以单独成接口而不是塞进 reader：语音只在微信系来源里存在，
+// 后续新增来源不实现它也不会编译失败，导出层按类型断言降级即可。
+type voiceProvider interface {
+	// VoiceBytes 返回原始 SILK 字节与来源自带的转写文本（没有则为空串）。
+	VoiceBytes(m model.Message) (silk []byte, transcript string, err error)
+}
+
+// voiceStats 累计语音处理结果，导出结束时写进 manifest 供用户核对。
+//
+// attachMedia 在多个 worker 里并发执行，必须用原子计数。
+type voiceStats struct {
+	missing     atomic.Int64 // 找不到音频 / 解码失败
+	transcribed atomic.Int64 // 带转写文本的语音条数
+}
 
 // reader 是 v3/v4 读取器的共同接口，导出编排只依赖它。
 type reader interface {
@@ -122,6 +141,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 
 	// 同一张表情会在会话里反复出现：按 md5 记下已处理结果，只下载一次。
 	cache := newStickerCache()
+	voices := &voiceStats{}
 
 	workers := o.MediaWorkers
 	if workers < 1 {
@@ -146,7 +166,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 				return rd.Messages(ses.ID, emit)
 			},
 			func(m *model.Message) {
-				s.attachMedia(sink, svc, rd, m, cache)
+				s.attachMedia(sink, svc, rd, m, cache, voices)
 			},
 			func(m model.Message) error {
 				attachments += len(m.Attachments)
@@ -164,6 +184,12 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		}
 	}
 
+	if n := voices.missing.Load(); n > 0 {
+		manifest.Extra["wechat:voiceMissing"] = fmt.Sprint(n)
+	}
+	if n := voices.transcribed.Load(); n > 0 {
+		manifest.Extra["wechat:voiceText"] = fmt.Sprint(n)
+	}
 	if svc.Failures() > 0 {
 		manifest.Extra["wechat:mediaFailed"] = fmt.Sprint(svc.Failures())
 	}
@@ -320,7 +346,8 @@ func (s *Source) newMediaService(acc model.Account, o model.ExportOptions) *medi
 // 它会在并发管线的 worker 里被调用，因此：
 //   - 只能通过 sink 写附件（由 lockedSink 串行化）；
 //   - 读库操作仅限 v3 的 MediaMSG 句柄，不能碰正在分页的 MSG 连接（连接池为 1）。
-func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *model.Message, stickers *stickerCache) {
+func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *model.Message,
+	stickers *stickerCache, voices *voiceStats) {
 	root := rd.Root()
 
 	// 4.x 表情：内容不在本地明文缓存里，按消息自带的 aeskey + CDN 地址抓取。
@@ -328,25 +355,10 @@ func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *
 		s.attachSticker(sink, svc, m, stickers)
 	}
 
-	// 3.x 语音：原始 silk 存在 MediaMSG 库里，需要按 svrId 取字节再转 MP3。
+	// 语音：v3 在 MediaMSG.db，v4 在 media_*.db 的 VoiceInfo 表。
+	// 位置差异由各自 reader 的 VoiceBytes 吸收，这里只处理统一后的 SILK 字节。
 	if m.Kind == model.KindVoice {
-		if vr, ok := rd.(*v3.Reader); ok {
-			if svr := m.Extra["wechat:svrId"]; svr != "" {
-				var id int64
-				if _, err := fmt.Sscan(svr, &id); err == nil && id > 0 {
-					if buf, verr := vr.VoiceData(id); verr == nil {
-						if mp3, merr := media.SilkToMP3(buf); merr == nil {
-							rel := media.AttachmentPath("voices", fmt.Sprintf("%s:%d", m.Account, id), ".mp3")
-							if werr := sink.WriteAttachmentBytes(rel, mp3); werr == nil {
-								m.Attachments = append(m.Attachments, model.Attachment{
-									Type: "voice", Path: rel, Mime: "audio/mpeg", Size: int64(len(mp3)),
-								})
-							}
-						}
-					}
-				}
-			}
-		}
+		s.attachVoice(sink, svc, rd, m, voices)
 	}
 
 	if len(m.Attachments) == 0 {
@@ -378,6 +390,71 @@ func (s *Source) attachMedia(sink media.Sink, svc *media.Service, rd reader, m *
 		out = append(out, att)
 	}
 	m.Attachments = out
+}
+
+// attachVoice 取语音字节、转 MP3、写归档，并带上来源自带的转写文本。
+//
+// 失败只计数不中断导出：微信可能没有缓存这条语音（例如在手机上听过、PC 未落盘），
+// 归档里该消息保留占位符，前端会显示「[语音未导出]」。
+func (s *Source) attachVoice(sink media.Sink, svc *media.Service, rd reader, m *model.Message, stats *voiceStats) {
+	vp, ok := rd.(voiceProvider)
+	if !ok {
+		return
+	}
+	silk, transcript, err := vp.VoiceBytes(*m)
+	if err != nil {
+		stats.missing.Add(1)
+		svc.Fail()
+		return
+	}
+	mp3, err := media.SilkToMP3(silk)
+	if err != nil {
+		stats.missing.Add(1)
+		svc.Fail()
+		return
+	}
+	rel := media.AttachmentPath("voices", voiceKey(*m), ".mp3")
+	if err := sink.WriteAttachmentBytes(rel, mp3); err != nil {
+		return
+	}
+
+	att := model.Attachment{
+		Type: "voice", Path: rel, Mime: "audio/mpeg", Size: int64(len(mp3)),
+	}
+	if ms := voiceDurationMs(*m); ms > 0 {
+		// 微信只给毫秒，归档统一存秒；不足 1 秒按 1 秒算，避免显示 0。
+		att.Duration = (ms + 999) / 1000
+	}
+	m.Attachments = append(m.Attachments, att)
+
+	if t := strings.TrimSpace(transcript); t != "" {
+		m.VoiceText = t
+		stats.transcribed.Add(1)
+	}
+}
+
+// voiceKey 生成稳定的归档文件名种子（同一语音重导得到同一路径）。
+//
+// v3 沿用「账号:svrId」，保持既有归档路径不变；v4 没有 svrId 时用消息 ID
+// （分片名 + local_id），它在 source+account 内唯一。
+func voiceKey(m model.Message) string {
+	if svr := m.Extra["wechat:svrId"]; svr != "" {
+		return fmt.Sprintf("%s:%s", m.Account, svr)
+	}
+	return m.Source + "|" + m.Account + "|" + m.ID
+}
+
+// voiceDurationMs 从来源写入的 Extra 里取语音时长（毫秒）。
+func voiceDurationMs(m model.Message) int {
+	raw := m.Extra["wechat:voiceMs"]
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 // attachSticker 下载并解密 4.x 表情消息（XML 自带 aeskey 与 CDN 地址）。

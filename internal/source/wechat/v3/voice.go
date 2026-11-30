@@ -3,7 +3,25 @@ package v3
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
+
+	"github.com/chenz/chat-analyze/internal/model"
 )
+
+// VoiceBytes 实现导出层的语音契约（见 wechat.voiceProvider）。
+//
+// 3.x 的本地库里没有「语音转文字」结果，转写恒为空；音频仍按 svrId 取。
+func (r *Reader) VoiceBytes(m model.Message) ([]byte, string, error) {
+	svr, err := strconv.ParseInt(m.Extra["wechat:svrId"], 10, 64)
+	if err != nil || svr <= 0 {
+		return nil, "", fmt.Errorf("语音消息缺少 svrId")
+	}
+	buf, err := r.VoiceData(svr)
+	if err != nil {
+		return nil, "", err
+	}
+	return buf, "", nil
+}
 
 // VoiceData 返回某条语音的原始 silk 字节。
 //

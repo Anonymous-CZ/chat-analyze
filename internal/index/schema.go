@@ -4,7 +4,8 @@ package index
 //
 // 2: 微信 4.x 旧归档没有 selfUid，重建时从账号目录名推断并修正 isSelf。
 // 3: 旧版 4.x 导出的消息 id 可能跨分片重复，重灌时补后缀去重；同时重算引用正文。
-const SchemaVersion = 3
+// 4: 新增 voice_text 列，语音转写文本参与全文检索。
+const SchemaVersion = 4
 
 // schema 是全部建表语句。
 //
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS msg (
   is_self     INTEGER NOT NULL DEFAULT 0,
   kind        TEXT NOT NULL,
   text        TEXT,
+  voice_text  TEXT,
   quote_sender TEXT,
   quote_text   TEXT,
   attachments  TEXT,

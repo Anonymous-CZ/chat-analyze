@@ -269,8 +269,27 @@ function MessageBody({ msg }: { msg: Message }) {
     }
     case "voice": {
       const voice = media.find((a) => a.type === "voice");
-      if (!voice) return <Placeholder text="[语音未导出]" />;
-      return <audio controls src={mediaURL(src, acc, voice.path)} className="w-64" />;
+      if (!voice && !msg.voiceText) return <Placeholder text="[语音未导出]" />;
+      return (
+        <div className="flex flex-col gap-1.5">
+          {voice ? (
+            <div className="flex items-center gap-2">
+              <audio controls preload="metadata" src={mediaURL(src, acc, voice.path)} className="w-64" />
+              {voice.duration ? (
+                <span className="text-micro text-tertiary">{voice.duration}″</span>
+              ) : null}
+            </div>
+          ) : (
+            <Placeholder text="[语音未导出]" />
+          )}
+          {msg.voiceText ? (
+            <p className="prose-msg whitespace-pre-wrap border-l-2 border-line pl-2">
+              <span className="mr-1 text-micro text-tertiary">转文字</span>
+              {msg.voiceText}
+            </p>
+          ) : null}
+        </div>
+      );
     }
     case "quote": {
       // 钉钉的引用消息常是「图片 + 一句话」：两样都要给，缺一样用户就得回客户端核对。

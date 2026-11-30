@@ -60,6 +60,12 @@ type Message struct {
 	// Text 是已归一化为纯文本的正文：XML/appmsg/卡片都要在这里摊平，
 	// 前端与 AI 都不再处理来源私有格式。
 	Text string `json:"text,omitempty"`
+	// VoiceText 是聊天软件自己「语音转文字」的结果，只在本地库确实保存时才有。
+	//
+	// 与 Text 严格分离：语音消息的正文恒为空，转写不改变消息类型、
+	// 不计入「文字消息」统计；但它会进入全文索引与 AI 上下文，
+	// 这样语音也能被关键词命中，又不会被当成普通文字消息。
+	VoiceText string `json:"voiceText,omitempty"`
 
 	Quote       *Quote       `json:"quote,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
@@ -69,9 +75,17 @@ type Message struct {
 }
 
 // DisplayText 返回用于检索、摘要与 AI 上下文的文本。
+//
+// 正文优先；语音转写作为补充一起纳入（两者不会同时出现在同一条消息上，
+// 但仍按「都有就都带上」处理，避免未来来源把说明文字挂在语音消息上时丢失）。
 func (m Message) DisplayText() string {
-	if m.Text != "" {
+	switch {
+	case m.Text != "" && m.VoiceText != "":
+		return m.Text + "\n" + m.VoiceText
+	case m.Text != "":
 		return m.Text
+	case m.VoiceText != "":
+		return m.VoiceText
 	}
 	return m.Kind.Placeholder()
 }

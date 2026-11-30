@@ -122,7 +122,10 @@ export function SearchPalette() {
                     </span>
                     <span className="line-clamp-2 text-small text-secondary">
                       <span className="text-tertiary">{hit.message.senderName}：</span>
-                      {highlight(hit.message.text ?? "", text).map((seg, idx) =>
+                      {hit.message.text ? null : hit.message.voiceText ? (
+                        <span className="text-tertiary">[语音转写] </span>
+                      ) : null}
+                      {highlight(hit.message.text || hit.message.voiceText || "", text).map((seg, idx) =>
                         seg.hit ? (
                           <mark
                             key={idx}

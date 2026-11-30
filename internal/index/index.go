@@ -296,9 +296,9 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	}
 
 	msgStmt, err := tx.Prepare(`insert or replace into msg
-		(source,account,id,session_id,seq,sent_at,sender_id,sender_name,is_self,kind,text,
+		(source,account,id,session_id,seq,sent_at,sender_id,sender_name,is_self,kind,text,voice_text,
 		 quote_sender,quote_text,attachments,extra)
-		values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -368,11 +368,13 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 			quoteSender, quoteText = m.Quote.Sender, m.Quote.Text
 		}
 		if _, e := msgStmt.Exec(m.Source, m.Account, m.ID, m.SessionID, m.Seq, millis(m.SentAt),
-			m.SenderID, m.SenderName, boolInt(m.IsSelf), string(m.Kind), m.Text,
+			m.SenderID, m.SenderName, boolInt(m.IsSelf), string(m.Kind), m.Text, m.VoiceText,
 			quoteSender, quoteText, string(attachJSON), string(extraJSON)); e != nil {
 			return e
 		}
-		searchable := m.Text
+		// 语音转写与正文一起进 FTS：语音也能被关键词命中，
+		// 但正文列仍是空的，不会把语音算成文字消息。
+		searchable := m.DisplayText()
 		if searchable == "" {
 			searchable = m.Kind.Placeholder()
 		}
@@ -383,7 +385,7 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		if cur, ok := last[m.SessionID]; !ok || m.SentAt.After(cur.SentAt) {
 			last[m.SessionID] = m
 		}
-		if m.Text != "" {
+		if m.Text != "" || m.VoiceText != "" {
 			if cur, ok := lastText[m.SessionID]; !ok || m.SentAt.After(cur.SentAt) {
 				lastText[m.SessionID] = m
 			}
@@ -407,7 +409,7 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 			at = millis(m.SentAt)
 		}
 		if m, ok := lastText[sessionID]; ok {
-			summary = m.Text
+			summary = m.DisplayText()
 			kind = string(m.Kind)
 			at = millis(m.SentAt)
 		} else if m, ok := last[sessionID]; ok {

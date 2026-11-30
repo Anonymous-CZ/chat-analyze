@@ -252,6 +252,97 @@ func TestSyncDerivesWeChatSelfUID(t *testing.T) {
 	}
 }
 
+// 语音转写必须「能搜到、AI 能读」，但消息类型仍是 voice，正文仍为空。
+func TestVoiceTranscriptSearchable(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "wechat", "demo")
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)
+
+	w, err := archive.NewWriter(target, archive.Manifest{
+		Source: "wechat", Account: "demo", Full: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteSession(model.Session{
+		ID: "s1", Name: "张三", LastAt: at, Messages: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msgs := []model.Message{
+		{
+			ID: "v1", SessionID: "s1", Seq: 1, SentAt: at, SenderName: "张三",
+			Kind: model.KindVoice, VoiceText: "明天十点开会讨论预算",
+			Attachments: []model.Attachment{{Type: "voice", Path: "attachments/voices/a.mp3", Duration: 3}},
+		},
+		{
+			ID: "v2", SessionID: "s1", Seq: 2, SentAt: at.Add(time.Minute), SenderName: "张三",
+			Kind: model.KindVoice,
+		},
+	}
+	for _, m := range msgs {
+		if err := w.WriteMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := Open(filepath.Join(root, "index", "test.fts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	if _, err := idx.Sync(root); err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := idx.Search(Filter{}, "开会", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("语音转写未进全文索引：命中 %d 条", len(hits))
+	}
+	if hits[0].Message.ID != "v1" || hits[0].Message.Kind != model.KindVoice {
+		t.Fatalf("命中消息不对: %+v", hits[0].Message)
+	}
+	if hits[0].Message.Text != "" || hits[0].Message.VoiceText == "" {
+		t.Fatalf("转写不能写进正文: text=%q voiceText=%q",
+			hits[0].Message.Text, hits[0].Message.VoiceText)
+	}
+
+	// 消息流（Messages）也要带回转写，前端才能展示「转文字」。
+	list, err := idx.Messages(Filter{Source: "wechat", Account: "demo"}, "s1", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].VoiceText != "明天十点开会讨论预算" || len(list[0].Attachments) != 1 {
+		t.Fatalf("消息分页未带回转写/附件: %+v", list)
+	}
+
+	// 类型统计口径不变：两条都是 voice。
+	ov, err := idx.Overview(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ov.Kinds {
+		if k.Kind == string(model.KindVoice) && k.Count != 2 {
+			t.Fatalf("语音计数被转写影响: %+v", ov.Kinds)
+		}
+	}
+
+	// 会话摘要优先用有内容的那条（转写也算内容）。
+	ses, err := idx.Sessions(Filter{Source: "wechat"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ses) != 1 || ses[0].LastText != "明天十点开会讨论预算" {
+		t.Fatalf("会话摘要未采用转写: %+v", ses)
+	}
+}
+
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

@@ -124,7 +124,7 @@ func (x *Index) Messages(f Filter, sessionID string, before int64, limit int) ([
 	}
 
 	query := `select source, account, id, session_id, seq, sent_at, ifnull(sender_id,''),
-	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''),
+	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''), ifnull(voice_text,''),
 	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
 	          from msg where source=? and account=? and session_id=?`
 	args := []any{f.Source, f.Account, sessionID}
@@ -156,7 +156,7 @@ func (x *Index) mergedMessages(f Filter, name string, before int64, limit int) (
 		args = append(args, k.source, k.account, k.sessionID)
 	}
 	query := `select source, account, id, session_id, seq, sent_at, ifnull(sender_id,''),
-	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''),
+	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''), ifnull(voice_text,''),
 	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
 	          from msg where (` + strings.Join(conds, " or ") + `)`
 	if before > 0 {
@@ -209,7 +209,7 @@ func (x *Index) scanMessages(query string, args ...any) ([]model.Message, error)
 		var sentAt int64
 		var attachJSON, extraJSON, quoteSender, quoteText string
 		if err := rows.Scan(&m.Source, &m.Account, &m.ID, &m.SessionID, &m.Seq, &sentAt,
-			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text,
+			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text, &m.VoiceText,
 			&quoteSender, &quoteText, &attachJSON, &extraJSON); err != nil {
 			continue
 		}
@@ -266,7 +266,7 @@ func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
 	args = append(args, limit)
 
 	query := `select m.source, m.account, m.id, m.session_id, m.seq, m.sent_at, ifnull(m.sender_id,''),
-	                 ifnull(m.sender_name,''), m.is_self, m.kind, ifnull(m.text,''),
+	                 ifnull(m.sender_name,''), m.is_self, m.kind, ifnull(m.text,''), ifnull(m.voice_text,''),
 	                 ifnull(m.quote_sender,''), ifnull(m.quote_text,''), ifnull(m.attachments,''),
 	                 ifnull(m.extra,''), ifnull(s.name,'')
 	          from msg_fts f
@@ -289,7 +289,7 @@ func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
 		var sentAt int64
 		var attachJSON, extraJSON, quoteSender, quoteText, sessionName string
 		if err := rows.Scan(&m.Source, &m.Account, &m.ID, &m.SessionID, &m.Seq, &sentAt,
-			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text,
+			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text, &m.VoiceText,
 			&quoteSender, &quoteText, &attachJSON, &extraJSON, &sessionName); err != nil {
 			continue
 		}

@@ -36,7 +36,7 @@ func (x *Index) RangeMessages(f Filter, sessionID string, from, to int64, limit 
 	args = append(args, limit)
 
 	query := `select source, account, id, session_id, seq, sent_at, ifnull(sender_id,''),
-	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''),
+	                 ifnull(sender_name,''), is_self, kind, ifnull(text,''), ifnull(voice_text,''),
 	                 ifnull(quote_sender,''), ifnull(quote_text,''), ifnull(attachments,''), ifnull(extra,'')
 	          from msg where ` + strings.Join(conds, " and ") + ` order by sent_at asc limit ?;`
 	return x.scanMessages(query, args...)

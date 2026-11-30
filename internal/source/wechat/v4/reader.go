@@ -33,6 +33,16 @@ type Reader struct {
 	// msgShards 是 message_0.db / message_1.db …：4.x 会把同一张 Msg_ 表
 	// 按时间拆到多个库里，local_id 只在单个分片内唯一。
 	msgShards []msgShard
+	// mediaShards 是 media_0.db / media_1.db …：语音 BLOB 存在 VoiceInfo 表里，
+	// 不在文件系统。只有第一次遇到语音消息时才扫索引（见 voice.go）。
+	mediaShards []mediaShard
+
+	// 语音索引：svr_id → 行、会话+local_id → 行、会话+create_time → 行。
+	// 首次用到语音时由 sync.Once 建立，之后只读，worker 可并发查询。
+	voiceOnce    sync.Once
+	voiceBySvr   map[int64]voiceRef
+	voiceByLocal map[string]voiceRef
+	voiceByTime  map[string][]voiceRef
 
 	self model.Member
 
@@ -92,14 +102,43 @@ func OpenData(root, dbStorage string) (*Reader, error) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasPrefix(name, "message_") || !strings.HasSuffix(name, ".db") {
+		if e.IsDir() {
 			continue
 		}
-		db, err := openDB(filepath.Join(msgDir, name))
-		if err != nil {
+		lower := strings.ToLower(name)
+		if !strings.HasSuffix(lower, ".db") {
 			continue
 		}
-		r.msgShards = append(r.msgShards, msgShard{db: db, name: name})
+		switch {
+		case strings.HasPrefix(lower, "message_"):
+			db, err := openDB(filepath.Join(msgDir, name))
+			if err != nil {
+				continue
+			}
+			r.msgShards = append(r.msgShards, msgShard{db: db, name: name})
+		case strings.HasPrefix(lower, "media"):
+			db, err := openDB(filepath.Join(msgDir, name))
+			if err != nil {
+				continue
+			}
+			r.mediaShards = append(r.mediaShards, mediaShard{db: db, name: name})
+		}
+	}
+
+	// 少数版本把媒体库放在 db_storage/media/ 下，而不是 message/media_*.db。
+	mediaDir := filepath.Join(dbStorage, "media")
+	if entries, mErr := os.ReadDir(mediaDir); mErr == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(name), ".db") {
+				continue
+			}
+			db, err := openDB(filepath.Join(mediaDir, name))
+			if err != nil {
+				continue
+			}
+			r.mediaShards = append(r.mediaShards, mediaShard{db: db, name: name})
+		}
 	}
 
 	r.self = r.resolveSelf()
@@ -122,6 +161,9 @@ func openDB(path string) (*sql.DB, error) {
 // Close 释放全部句柄。
 func (r *Reader) Close() error {
 	for _, shard := range r.msgShards {
+		_ = shard.db.Close()
+	}
+	for _, shard := range r.mediaShards {
 		_ = shard.db.Close()
 	}
 	if r.contact != nil {
@@ -398,10 +440,23 @@ type msgShard struct {
 	name string
 }
 
+// mediaShard 是一个媒体库分片（语音 BLOB 在 VoiceInfo 表里）。
+type mediaShard struct {
+	db   *sql.DB
+	name string
+}
+
+// sessionHash 与会话表名同构：Msg_<md5(会话 ID)>。
+// 语音关联也复用它，避免两处各算一遍哈希。
+func sessionHash(userName string) string {
+	//nolint:gosec // md5 只用于复刻微信的表名规则，不承担安全职责
+	sum := md5.Sum([]byte(userName))
+	return hex.EncodeToString(sum[:])
+}
+
 // msgTable 定位会话的消息表及其所在分片。
 func (r *Reader) msgTable(userName string) (string, []msgShard) {
-	sum := md5.Sum([]byte(userName))
-	table := "Msg_" + hex.EncodeToString(sum[:])
+	table := "Msg_" + sessionHash(userName)
 	var hits []msgShard
 	for _, shard := range r.msgShards {
 		var cnt int
