@@ -1,6 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Download, Sparkles, Tag, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { api } from "../lib/api";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
@@ -812,8 +818,12 @@ function EditDialog({
   );
 }
 
-// StickerZoom 是表情大图预览：非勾选模式下点卡片、或在编辑弹窗里点图片时打开。
+// StickerZoom 是表情大图预览：滚轮缩放、放大后可拖动平移、双击还原。
 function StickerZoom({ item, onClose }: { item: StickerItem; onClose: () => void }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -822,16 +832,71 @@ function StickerZoom({ item, onClose }: { item: StickerItem; onClose: () => void
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // 缩放必须拦掉浏览器默认滚动，所以用原生监听器（React 的 onWheel 是 passive）。
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setScale((prev) => {
+        const next = Math.min(6, Math.max(0.5, prev * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+        // 缩回原尺寸时把平移也归零，避免图片偏在角落。
+        if (next <= 1) setOffset({ x: 0, y: 0 });
+        return next;
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const reset = () => {
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  };
+
+  // 只有放大之后才需要平移，小图拖动没有意义。
+  const startPan = (e: ReactMouseEvent) => {
+    if (scale <= 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const base = offset;
+    const move = (ev: MouseEvent) => {
+      setOffset({ x: base.x + ev.clientX - startX, y: base.y + ev.clientY - startY });
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-8"
+      ref={boxRef}
+      className="fixed inset-0 z-[60] flex select-none items-center justify-center overflow-hidden bg-black/75 p-8"
       onClick={onClose}
     >
       <img
         src={api.stickerImage(item.key, item.ext)}
         alt={item.label || item.aiLabel || "表情"}
-        className="relative z-10 max-h-[80vh] max-w-[80vw] object-contain"
+        draggable={false}
+        onMouseDown={startPan}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          reset();
+        }}
         onClick={(e) => e.stopPropagation()}
+        style={{
+          transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+          transition: "transform 80ms linear",
+        }}
+        className={cn(
+          "relative z-10 max-h-[80vh] max-w-[80vw] object-contain",
+          scale > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in",
+        )}
       />
       <button
         type="button"
@@ -843,7 +908,9 @@ function StickerZoom({ item, onClose }: { item: StickerItem; onClose: () => void
       </button>
       <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 text-micro text-tertiary">
         {item.label || item.aiLabel || "（无标签）"} · ×{item.hits}
-        <span className="ml-2">Esc 关闭</span>
+        <span className="ml-2">
+          {scale === 1 ? "滚轮缩放 · Esc 关闭" : `${Math.round(scale * 100)}% · 拖动平移 · 双击还原`}
+        </span>
       </div>
     </div>
   );
