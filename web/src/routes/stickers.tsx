@@ -253,12 +253,22 @@ export function StickersRoute() {
             onClick={() => setSelectMode((v) => !v)}
             title="开启后按住鼠标滑过表情即可连续勾选/取消，勾选后可只打标这些"
             className={cn(
-              "h-8 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
               selectMode
                 ? "bg-accent/12 text-accent-hover"
                 : "text-secondary hover:bg-elevated hover:text-primary",
             )}
           >
+            <span
+              className={cn(
+                "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors",
+                selectMode
+                  ? "border-accent bg-accent text-white"
+                  : "border-line-strong bg-inset text-transparent",
+              )}
+            >
+              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+            </span>
             勾选模式
           </button>
           <button
@@ -266,12 +276,22 @@ export function StickersRoute() {
             onClick={() => setWithContext((v) => !v)}
             title="打标时把这张表情出现处的聊天记录一并送给模型，帮助判断语气与场景"
             className={cn(
-              "h-8 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
               withContext
                 ? "bg-accent/12 text-accent-hover"
                 : "text-secondary hover:bg-elevated hover:text-primary",
             )}
           >
+            <span
+              className={cn(
+                "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors",
+                withContext
+                  ? "border-accent bg-accent text-white"
+                  : "border-line-strong bg-inset text-transparent",
+              )}
+            >
+              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+            </span>
             联合上下文
           </button>
           <Button
@@ -298,6 +318,12 @@ export function StickersRoute() {
           </Button>
         </div>
       </div>
+
+      {selectMode ? (
+        <div className="mt-2 text-right text-micro text-tertiary">
+          按住鼠标在表情包上滑动，可快速多选 / 取消；松手结束
+        </div>
+      ) : null}
 
       <div className="mt-4 grid grid-cols-5 gap-3">
         <Stat label="表情总数" value={stats?.total ?? 0} />
@@ -526,10 +552,19 @@ function StickerCard({
         if (selectMode) onSelectOver();
       }}
     >
+      {/* 选中标记：卡片上始终给一个对号，不依赖悬浮或边框颜色。 */}
+      {picked ? (
+        <span className="pointer-events-none absolute left-1.5 top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-[4px] bg-accent text-white shadow-sm">
+          <Check className="h-3 w-3" strokeWidth={3} />
+        </span>
+      ) : null}
       <button
         type="button"
         onClick={selectMode ? undefined : onToggle}
-        className="block w-full p-2 text-left"
+        className={cn(
+          "block w-full p-2 text-left",
+          selectMode ? "cursor-crosshair" : "cursor-pointer",
+        )}
       >
         <div className="flex h-[100px] items-center justify-center rounded-sm bg-inset">
           <img
