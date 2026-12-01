@@ -27,6 +27,11 @@ type StickerJob struct {
 	Error     string    `json:"error,omitempty"`
 	StartedAt time.Time `json:"startedAt"`
 	EndedAt   time.Time `json:"endedAt,omitempty"`
+
+	// Keys/DoneKeys 是本次打标的目标与已处理项。
+	// 前端据此在每张卡片上显示 loading，并在处理完后逐张撤掉。
+	Keys     []string `json:"keys,omitempty"`
+	DoneKeys []string `json:"doneKeys,omitempty"`
 }
 
 type stickerJobState struct {
@@ -50,14 +55,14 @@ func (s *Service) updateStickerJob(fn func(*StickerJob)) {
 	fn(&s.stickerJob.job)
 }
 
-func (s *Service) beginStickerJob(kind string, total int) error {
+func (s *Service) beginStickerJob(kind string, total int, keys []string) error {
 	s.stickerJob.mu.Lock()
 	defer s.stickerJob.mu.Unlock()
 	if s.stickerJob.job.Running {
 		return errors.New("已有表情任务在进行")
 	}
 	s.stickerJob.job = StickerJob{
-		Running: true, Kind: kind, Total: total, StartedAt: time.Now(),
+		Running: true, Kind: kind, Total: total, StartedAt: time.Now(), Keys: keys,
 	}
 	return nil
 }
@@ -74,7 +79,7 @@ func (s *Service) endStickerJob(err error) {
 
 // StartStickerSync 扫描归档里的表情并入库（后台执行）。
 func (s *Service) StartStickerSync() error {
-	if err := s.beginStickerJob("sync", 0); err != nil {
+	if err := s.beginStickerJob("sync", 0, nil); err != nil {
 		return err
 	}
 	go func() {
@@ -148,7 +153,11 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 			return errors.New("没有待标注的表情，先点「扫描表情」")
 		}
 	}
-	if err := s.beginStickerJob("classify", len(items)); err != nil {
+	keysOf := make([]string, 0, len(items))
+	for _, it := range items {
+		keysOf = append(keysOf, it.Key)
+	}
+	if err := s.beginStickerJob("classify", len(items), keysOf); err != nil {
 		return err
 	}
 
@@ -174,6 +183,12 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 			return client.Vision(ctx, prompt, images)
 		}
 		ok, err := s.stickers.Classify(context.Background(), items, vision, model.Name, batch, contextFor,
+			func(key string) {
+				// 每处理完一张就记下来，前端轮询到这里就把那张的 loading 撤掉。
+				s.updateStickerJob(func(j *StickerJob) {
+					j.DoneKeys = append(j.DoneKeys, key)
+				})
+			},
 			func(done, total, okCount int, msg string) {
 				s.updateStickerJob(func(j *StickerJob) {
 					j.Done, j.Total, j.OK, j.Message = done, total, okCount, msg

@@ -186,6 +186,10 @@ export interface StickerJob {
   error?: string;
   startedAt: string;
   endedAt?: string;
+  /** 本次打标的目标表情 key；前端按它给每张卡片显示 loading */
+  keys?: string[];
+  /** 已处理完的 key（成功或失败），处理完一张撤一张 loading */
+  doneKeys?: string[];
 }
 
 export interface ExportEnv {

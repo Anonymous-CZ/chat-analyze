@@ -40,6 +40,7 @@ type aiResult struct {
 // Classify 对给定表情批量打标，返回成功写入的数量。
 //
 // 分批送图（默认 4 张/次）：一次一张最准但请求数多，一次太多模型容易串号。
+// onItem 每处理完一张就回调一次（成功或失败都算），前端据此逐张撤掉 loading。
 func (s *Store) Classify(
 	ctx context.Context,
 	items []Item,
@@ -47,6 +48,7 @@ func (s *Store) Classify(
 	modelName string,
 	batch int,
 	contextFor func(Item) string,
+	onItem func(key string),
 	progress func(done, total, ok int, msg string),
 ) (int, error) {
 	if len(items) == 0 {
@@ -75,6 +77,9 @@ func (s *Store) Classify(
 			data, mime, err := s.imageForAI(it)
 			if err != nil {
 				done++
+				if onItem != nil {
+					onItem(it.Key)
+				}
 				if progress != nil {
 					progress(done, total, okCount, fmt.Sprintf("读取失败：%v", err))
 				}
@@ -99,6 +104,12 @@ func (s *Store) Classify(
 		results, perr := parseResults(raw, len(images))
 		if perr != nil {
 			done += len(images)
+			// 整批解析失败也算处理过，否则前端这几张会一直转圈。
+			if onItem != nil {
+				for _, it := range chunk {
+					onItem(it.Key)
+				}
+			}
 			if progress != nil {
 				progress(done, total, okCount, "模型返回无法解析："+perr.Error())
 			}
@@ -109,13 +120,21 @@ func (s *Store) Classify(
 			if i >= len(valid) {
 				break
 			}
-			if strings.TrimSpace(r.Label) == "" {
-				continue
+			key := valid[i].Key
+			if strings.TrimSpace(r.Label) != "" {
+				if err := s.SaveAI(key, r.Label, r.Tags, r.Confidence, modelName); err == nil {
+					okCount++
+				}
 			}
-			if err := s.SaveAI(valid[i].Key, r.Label, r.Tags, r.Confidence, modelName); err != nil {
-				continue
+			if onItem != nil {
+				onItem(key)
 			}
-			okCount++
+		}
+		// 模型少给了几条结果时，剩下的也要放行，避免永久 loading。
+		for i := len(results); i < len(valid); i++ {
+			if onItem != nil {
+				onItem(valid[i].Key)
+			}
 		}
 		done += len(chunk)
 		if progress != nil {

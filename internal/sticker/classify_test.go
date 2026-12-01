@@ -63,11 +63,45 @@ func TestClassifyIncludesChatContext(t *testing.T) {
 		return `[{"i":1,"label":"谢谢","tags":["用途-感谢"],"confidence":0.8}]`, nil
 	}
 	if _, err := st.Classify(context.Background(), []Item{item}, vision, "m", 1,
-		func(Item) string { return "妈：谢谢老板" }, nil); err != nil {
+		func(Item) string { return "妈：谢谢老板" }, nil, nil); err != nil {
 		t.Fatalf("Classify: %v", err)
 	}
 	if !strings.Contains(seen, "图 1") || !strings.Contains(seen, "谢谢老板") {
 		t.Fatalf("提示词里没有带上上下文:\n%s", seen)
+	}
+}
+
+// 每处理完一张都要回调一次 key，前端才能逐张撤 loading。
+func TestClassifyReportsEachItem(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, k := range []string{"k1", "k2"} {
+		if err := st.Save(k, ".png", []byte("img-"+k), "wechat", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := make([]Item, 0, 2)
+	for _, k := range []string{"k1", "k2"} {
+		it, ok := st.Get(k)
+		if !ok {
+			t.Fatalf("表情 %s 未写入", k)
+		}
+		items = append(items, it)
+	}
+
+	vision := func(_ context.Context, _ string, _ []ai.ImagePart) (string, error) {
+		return `[{"i":1,"label":"甲","tags":[],"confidence":0.7},{"i":2,"label":"乙","tags":[],"confidence":0.7}]`, nil
+	}
+	var done []string
+	if _, err := st.Classify(context.Background(), items, vision, "m", 2, nil,
+		func(key string) { done = append(done, key) }, nil); err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	if len(done) != 2 {
+		t.Fatalf("应有 2 次逐张回调，实际 %v", done)
 	}
 }
 

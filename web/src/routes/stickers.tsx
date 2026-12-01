@@ -69,6 +69,14 @@ export function StickersRoute() {
   const items = list.data?.items ?? [];
   const stats = list.data?.stats;
   const running = job?.running ?? false;
+  const [confirmAll, setConfirmAll] = useState(false);
+
+  // 正在打标的目标：后端每处理完一张就回报一个 key，这里据此逐张撤掉 loading。
+  const pendingKeys = useMemo(() => {
+    if (!job?.running || job.kind !== "classify") return new Set<string>();
+    const done = new Set(job.doneKeys ?? []);
+    return new Set((job.keys ?? []).filter((k) => !done.has(k)));
+  }, [job]);
 
   useEffect(() => {
     if (list.data?.job) setJob(list.data.job);
@@ -297,7 +305,7 @@ export function StickersRoute() {
           <Button
             variant="primary"
             size="md"
-            onClick={() => runClassify()}
+            onClick={() => setConfirmAll(true)}
             disabled={
               busy !== "" ||
               running ||
@@ -467,7 +475,7 @@ export function StickersRoute() {
               key={it.key}
               item={it}
               picked={picked.includes(it.key)}
-              labeling={labelingKey === it.key}
+              labeling={labelingKey === it.key || pendingKeys.has(it.key)}
               selectMode={selectMode}
               onToggle={() => toggle(it.key)}
               onSelectStart={() => {
@@ -485,6 +493,54 @@ export function StickersRoute() {
           ))}
         </div>
       )}
+
+      {confirmAll ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6">
+          <button
+            type="button"
+            aria-label="关闭"
+            className="absolute inset-0"
+            onClick={() => setConfirmAll(false)}
+          />
+          <div className="relative z-10 w-[420px] rounded-lg border border-line bg-elevated p-4 shadow-overlay">
+            <div className="flex items-center justify-between">
+              <h2 className="text-subhead text-primary">一次性给所有表情包打标？</h2>
+              <button
+                type="button"
+                onClick={() => setConfirmAll(false)}
+                className="flex h-6 w-6 items-center justify-center rounded-sm text-tertiary hover:bg-panel hover:text-primary"
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-small text-secondary">
+              将对当前筛选（{FILTERS.find((f) => f.key === filter)?.label ?? "全部"}
+              {hits.min > 0 || hits.max > 0 ? ` · ${hits.label}` : ""}）下的待标注表情逐张调用视觉模型，
+              本次最多 60 张。每张都会消耗模型额度，耗时取决于网络与限速。
+            </p>
+            <p className="mt-2 text-micro text-tertiary">
+              开始后每张卡片会显示 loading，处理完一张就撤掉一张；期间可以随时停止（关闭页面不会中断后台任务）。
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" size="md" onClick={() => setConfirmAll(false)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  setConfirmAll(false);
+                  void runClassify();
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                开始打标
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {editing ? (
         <EditDialog
@@ -554,9 +610,15 @@ function StickerCard({
     >
       {/* 选中标记：卡片上始终给一个对号，不依赖悬浮或边框颜色。 */}
       {picked ? (
-        <span className="pointer-events-none absolute left-1.5 top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-[4px] bg-accent text-white shadow-sm">
+        <span className="pointer-events-none absolute left-1.5 top-1.5 z-20 flex h-4 w-4 items-center justify-center rounded-[4px] bg-accent text-white shadow-sm">
           <Check className="h-3 w-3" strokeWidth={3} />
         </span>
+      ) : null}
+      {/* 打标中：盖住整张卡片，等后台逐张回报后自动消失。 */}
+      {labeling ? (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-panel/75">
+          <Spinner className="h-5 w-5" />
+        </div>
       ) : null}
       <button
         type="button"
