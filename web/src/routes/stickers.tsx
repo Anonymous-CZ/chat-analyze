@@ -47,6 +47,29 @@ const STATUS_META: Record<string, { label: string; tone: "neutral" | "accent" | 
   ignored: { label: "已忽略", tone: "warning" },
 };
 
+// 供应商模型清单缓存：拉一次就存下来，切页面/重启不用重新等网络。
+const MODEL_CACHE_TTL = 6 * 3600 * 1000;
+
+function readModelCache(id: string): { at: number; models: string[] } | null {
+  try {
+    const raw = localStorage.getItem(`ca.stickerModels:${id}`);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { at?: number; models?: string[] };
+    if (!v || !Array.isArray(v.models) || v.models.length === 0) return null;
+    return { at: v.at ?? 0, models: v.models };
+  } catch {
+    return null;
+  }
+}
+
+function writeModelCache(id: string, models: string[]) {
+  try {
+    localStorage.setItem(`ca.stickerModels:${id}`, JSON.stringify({ at: Date.now(), models }));
+  } catch {
+    // localStorage 配额满时忽略：下次重新拉即可。
+  }
+}
+
 // 表情库：把聊天里出现过的表情收集起来，用视觉模型打语义标签，人工核对后沉淀。
 export function StickersRoute() {
   const qc = useQueryClient();
@@ -83,7 +106,8 @@ export function StickersRoute() {
     queryFn: () => api.stickers(filter, hits.min, hits.max, source.key),
   });
   const models = useQuery({ queryKey: ["models"], queryFn: api.models });
-  const [modelId, setModelId] = useState("");
+  // 记住上次选择的模型配置（供应商），切页面/重启后不再退回第一个。
+  const [modelId, setModelId] = useState(() => localStorage.getItem("ca.stickerModelId") ?? "");
 
   const items = list.data?.items ?? [];
   const stats = list.data?.stats;
@@ -154,25 +178,44 @@ export function StickersRoute() {
   const [discovering, setDiscovering] = useState(false);
   const [discoverErr, setDiscoverErr] = useState("");
 
-  const loadProviderModels = useCallback(async (m: ModelView) => {
+  const loadProviderModels = useCallback(async (m: ModelView, force = false) => {
+    // 每个供应商单独记上次选的模型，切回来还是那一只。
+    const saved = localStorage.getItem(`ca.stickerRunModel:${m.id}`) ?? "";
+    const pickFrom = (list: string[]) => {
+      const pick = [saved, m.model].find((v) => v && list.includes(v));
+      return pick ?? list[0];
+    };
+
+    const cached = readModelCache(m.id);
+    if (cached) {
+      // 先用缓存渲染，避免每次进页面都空着等网络。
+      setModelChoices(cached.models);
+      setRunModel((prev) => (prev && cached.models.includes(prev) ? prev : pickFrom(cached.models)));
+      if (!force && Date.now() - cached.at < MODEL_CACHE_TTL) return;
+    }
+
     setDiscovering(true);
     setDiscoverErr("");
     try {
       const r = await api.discoverModels(m.baseUrl, "", m.id);
       if (r.ok && r.models && r.models.length > 0) {
+        writeModelCache(m.id, r.models);
         setModelChoices(r.models);
-        setRunModel((prev) =>
-          r.models!.includes(prev) ? prev : r.models!.includes(m.model) ? m.model : r.models![0],
-        );
+        setRunModel((prev) => (prev && r.models!.includes(prev) ? prev : pickFrom(r.models!)));
+      } else if (cached) {
+        // 拉取失败但有缓存：继续用缓存，不覆盖成单个模型。
+        setDiscoverErr("");
       } else {
         setModelChoices([m.model]);
         setRunModel(m.model);
         setDiscoverErr(r.message || "供应商没有返回模型列表，已退回配置里的模型");
       }
     } catch (e) {
-      setModelChoices([m.model]);
-      setRunModel(m.model);
-      setDiscoverErr(e instanceof Error ? e.message : String(e));
+      if (!cached) {
+        setModelChoices([m.model]);
+        setRunModel(m.model);
+        setDiscoverErr(e instanceof Error ? e.message : String(e));
+      }
     }
     setDiscovering(false);
   }, []);
@@ -181,6 +224,22 @@ export function StickersRoute() {
   useEffect(() => {
     if (activeModel) void loadProviderModels(activeModel);
   }, [activeModel?.id, loadProviderModels]);
+
+  // 记住模型配置；配置被删或从没选过时回落到第一个可用模型。
+  useEffect(() => {
+    const list = models.data?.models;
+    if (!list || list.length === 0) return;
+    if (!list.some((m) => m.id === modelId)) setModelId(list[0].id);
+  }, [models.data, modelId]);
+  useEffect(() => {
+    if (modelId) localStorage.setItem("ca.stickerModelId", modelId);
+  }, [modelId]);
+  // 记住当前供应商下选的具体模型。
+  useEffect(() => {
+    if (activeModel?.id && runModel) {
+      localStorage.setItem(`ca.stickerRunModel:${activeModel.id}`, runModel);
+    }
+  }, [activeModel?.id, runModel]);
 
   // 清空是不可逆操作：先弹二次确认，再真正删库。
   const runClear = async () => {
@@ -310,7 +369,11 @@ export function StickersRoute() {
             value={activeProvider}
             onChange={(e) => {
               const first = modelList.find((m) => (m.name || m.model) === e.target.value);
-              if (first) setModelId(first.id);
+              if (first) {
+                // 先清空，避免上一个供应商的模型名留在下拉里。
+                setRunModel("");
+                setModelId(first.id);
+              }
             }}
             title="供应商（模型服务）"
             className="h-8 max-w-[150px] shrink-0 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
@@ -338,7 +401,7 @@ export function StickersRoute() {
           </select>
           <button
             type="button"
-            onClick={() => activeModel && void loadProviderModels(activeModel)}
+            onClick={() => activeModel && void loadProviderModels(activeModel, true)}
             disabled={discovering || !activeModel}
             title="从供应商重新获取可用模型"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-inset text-secondary transition-colors hover:text-primary disabled:opacity-50"
