@@ -120,9 +120,9 @@ func (s *Service) StartStickerSync() error {
 //
 // status / minHits / maxHits 来自页面筛选：只处理用户当前看得到的表情，
 // 避免「只看高引用」时仍然把整个库重新打一遍。
-func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int, source string, keys []string, withContext bool) error {
+func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int, source, modelOverride string, keys []string, withContext bool) error {
 	store := s.assistant.Store()
-	model, apiKey, err := s.classifyModel(modelID)
+	model, apiKey, err := s.classifyModel(modelID, modelOverride)
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func truncateRunes(s string, n int) string {
 }
 
 // ClassifySticker 给单张表情打标（同步）：点一下等几秒，比排队等整批任务直观。
-func (s *Service) ClassifySticker(ctx context.Context, modelID, key string, withContext bool) (sticker.Item, error) {
+func (s *Service) ClassifySticker(ctx context.Context, modelID, modelOverride, key string, withContext bool) (sticker.Item, error) {
 	if s.StickerJob().Running {
 		return sticker.Item{}, errors.New("已有表情任务在进行，等它结束再单独打标")
 	}
@@ -260,7 +260,7 @@ func (s *Service) ClassifySticker(ctx context.Context, modelID, key string, with
 	if !ok {
 		return sticker.Item{}, errors.New("表情不存在")
 	}
-	model, apiKey, err := s.classifyModel(modelID)
+	model, apiKey, err := s.classifyModel(modelID, modelOverride)
 	if err != nil {
 		return sticker.Item{}, err
 	}
@@ -294,7 +294,8 @@ func (s *Service) DismissStickerJobError() {
 }
 
 // classifyModel 解析打标要用的模型与 Key：传空则退化为第一个模型。
-func (s *Service) classifyModel(modelID string) (ai.Model, string, error) {
+// modelOverride 是供应商模型清单里选的 model id，覆盖配置里的默认值。
+func (s *Service) classifyModel(modelID, modelOverride string) (ai.Model, string, error) {
 	store := s.assistant.Store()
 	model, ok := store.Get(modelID)
 	if !ok {
@@ -306,6 +307,9 @@ func (s *Service) classifyModel(modelID string) (ai.Model, string, error) {
 	}
 	if !ok {
 		return ai.Model{}, "", errors.New("找不到可用的模型")
+	}
+	if v := strings.TrimSpace(modelOverride); v != "" {
+		model.Model = v
 	}
 	apiKey, err := store.APIKey(model)
 	if err != nil {

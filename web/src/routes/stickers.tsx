@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, Download, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, Download, RefreshCw, Sparkles, Tag, Trash2, X } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -10,7 +11,7 @@ import {
 import { api } from "../lib/api";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
-import type { StickerItem, StickerJob } from "../lib/types";
+import type { ModelView, StickerItem, StickerJob } from "../lib/types";
 import { Badge, Button, EmptyState, Input, Panel, Spinner } from "../components/ui";
 
 const FILTERS = [
@@ -88,6 +89,7 @@ export function StickersRoute() {
   const stats = list.data?.stats;
   const running = job?.running ?? false;
   const [confirmAll, setConfirmAll] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   // 正在打标的目标：后端每处理完一张就回报一个 key，这里据此逐张撤掉 loading。
   const pendingKeys = useMemo(() => {
@@ -142,11 +144,57 @@ export function StickersRoute() {
   );
 
   // 供应商 / 模型两级选择：同一个供应商下可以配多个模型（例如文本与视觉各一），
-  // 先按 name 分组，再在组内选具体 model。
+  // 先按 name 分组；模型下拉再用 GET /models 拉供应商的真实模型清单。
   const modelList = models.data?.models ?? [];
   const providerNames = Array.from(new Set(modelList.map((m) => m.name || m.model)));
   const activeProvider = activeModel ? activeModel.name || activeModel.model : providerNames[0] ?? "";
-  const providerModels = modelList.filter((m) => (m.name || m.model) === activeProvider);
+
+  const [runModel, setRunModel] = useState("");
+  const [modelChoices, setModelChoices] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverErr, setDiscoverErr] = useState("");
+
+  const loadProviderModels = useCallback(async (m: ModelView) => {
+    setDiscovering(true);
+    setDiscoverErr("");
+    try {
+      const r = await api.discoverModels(m.baseUrl, "", m.id);
+      if (r.ok && r.models && r.models.length > 0) {
+        setModelChoices(r.models);
+        setRunModel((prev) =>
+          r.models!.includes(prev) ? prev : r.models!.includes(m.model) ? m.model : r.models![0],
+        );
+      } else {
+        setModelChoices([m.model]);
+        setRunModel(m.model);
+        setDiscoverErr(r.message || "供应商没有返回模型列表，已退回配置里的模型");
+      }
+    } catch (e) {
+      setModelChoices([m.model]);
+      setRunModel(m.model);
+      setDiscoverErr(e instanceof Error ? e.message : String(e));
+    }
+    setDiscovering(false);
+  }, []);
+
+  // 换供应商就重新拉一次模型清单；失败时退回配置里的那个。
+  useEffect(() => {
+    if (activeModel) void loadProviderModels(activeModel);
+  }, [activeModel?.id, loadProviderModels]);
+
+  // 清空是不可逆操作：先弹二次确认，再真正删库。
+  const runClear = async () => {
+    setConfirmClear(false);
+    setBusy("clear");
+    try {
+      await api.stickerClear();
+      setPicked([]);
+      qc.invalidateQueries({ queryKey: ["stickers"] });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
 
   const runSync = async () => {
     setErr("");
@@ -169,6 +217,7 @@ export function StickersRoute() {
           keys,
           withContext,
           source: source.key,
+          model: runModel || activeModel?.model,
         }),
       );
       if (keys.length > 0) setPicked([]);
@@ -193,7 +242,7 @@ export function StickersRoute() {
     setErr("");
     setLabelingKey(key);
     try {
-      await api.stickerClassifyOne(key, activeModel?.id ?? "", withContext);
+      await api.stickerClassifyOne(key, activeModel?.id ?? "", withContext, runModel);
       qc.invalidateQueries({ queryKey: ["stickers"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -249,14 +298,14 @@ export function StickersRoute() {
 
   return (
     <div className="mx-auto max-w-[1200px] px-6 py-6">
-      <div className="flex items-end gap-3">
+      <div className="flex flex-wrap items-end gap-3">
         <div>
           <h1 className="text-display text-primary">表情库</h1>
           <p className="mt-1 text-small text-secondary">
             从聊天记录里收集表情，用视觉模型打语义标签，核对后可用于检索与 AI 分析。
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <select
             value={activeProvider}
             onChange={(e) => {
@@ -264,7 +313,7 @@ export function StickersRoute() {
               if (first) setModelId(first.id);
             }}
             title="供应商（模型服务）"
-            className="h-8 max-w-[160px] cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+            className="h-8 max-w-[150px] shrink-0 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
           >
             {providerNames.length === 0 ? <option value="">未配置模型</option> : null}
             {providerNames.map((name) => (
@@ -274,33 +323,45 @@ export function StickersRoute() {
             ))}
           </select>
           <select
-            value={activeModel?.id ?? ""}
-            onChange={(e) => setModelId(e.target.value)}
-            title="该供应商下配置的模型"
-            className="h-8 max-w-[180px] cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+            value={runModel || activeModel?.model || ""}
+            onChange={(e) => setRunModel(e.target.value)}
+            title="该供应商可用的模型（来自 GET /models）"
+            className="h-8 max-w-[200px] shrink-0 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
           >
-            {providerModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.model}
-              </option>
-            ))}
+            {(modelChoices.length > 0 ? modelChoices : activeModel ? [activeModel.model] : []).map(
+              (name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ),
+            )}
           </select>
+          <button
+            type="button"
+            onClick={() => activeModel && void loadProviderModels(activeModel)}
+            disabled={discovering || !activeModel}
+            title="从供应商重新获取可用模型"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-inset text-secondary transition-colors hover:text-primary disabled:opacity-50"
+          >
+            {discovering ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          </button>
           <Button
             variant="ghost"
             size="md"
-            onClick={async () => {
-              setBusy("clear");
-              await api.stickerClear();
-              setBusy("");
-              setPicked([]);
-              qc.invalidateQueries({ queryKey: ["stickers"] });
-            }}
+            className="shrink-0"
+            onClick={() => setConfirmClear(true)}
             disabled={busy !== "" || running}
             title="清空表情库（不影响聊天归档）"
           >
             清空
           </Button>
-          <Button variant="secondary" size="md" onClick={runSync} disabled={busy !== "" || running}>
+          <Button
+            variant="secondary"
+            size="md"
+            className="shrink-0"
+            onClick={runSync}
+            disabled={busy !== "" || running}
+          >
             {busy === "sync" ? <Spinner className="h-3 w-3" /> : <Tag className="h-3.5 w-3.5" />}
             扫描表情
           </Button>
@@ -309,7 +370,7 @@ export function StickersRoute() {
             onClick={() => setSelectMode((v) => !v)}
             title="开启后按住鼠标滑过表情即可连续勾选/取消，勾选后可只打标这些"
             className={cn(
-              "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              "flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
               selectMode
                 ? "bg-accent/12 text-accent-hover"
                 : "text-secondary hover:bg-elevated hover:text-primary",
@@ -332,7 +393,7 @@ export function StickersRoute() {
             onClick={() => setWithContext((v) => !v)}
             title="打标时把这张表情出现处的聊天记录一并送给模型，帮助判断语气与场景"
             className={cn(
-              "flex h-8 items-center gap-1.5 rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
+              "flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-small transition-colors duration-150 ease-calm",
               withContext
                 ? "bg-accent/12 text-accent-hover"
                 : "text-secondary hover:bg-elevated hover:text-primary",
@@ -353,6 +414,7 @@ export function StickersRoute() {
           <Button
             variant="primary"
             size="md"
+            className="shrink-0 whitespace-nowrap"
             onClick={() => setConfirmAll(true)}
             disabled={
               busy !== "" ||
@@ -374,6 +436,10 @@ export function StickersRoute() {
           </Button>
         </div>
       </div>
+
+      {discoverErr ? (
+        <div className="mt-1 text-right text-micro text-warning">{discoverErr}</div>
+      ) : null}
 
       {selectMode ? (
         <div className="mt-2 text-right text-micro text-tertiary">
@@ -574,6 +640,43 @@ export function StickersRoute() {
         </div>
       )}
 
+      {confirmClear ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6">
+          <button
+            type="button"
+            aria-label="关闭"
+            className="absolute inset-0"
+            onClick={() => setConfirmClear(false)}
+          />
+          <div className="relative z-10 w-[420px] rounded-lg border border-line bg-elevated p-4 shadow-overlay">
+            <div className="flex items-center justify-between">
+              <h2 className="text-subhead text-primary">清空表情库？</h2>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="flex h-6 w-6 items-center justify-center rounded-sm text-tertiary hover:bg-panel hover:text-primary"
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-small text-secondary">
+              会删除所有已收集的表情图片、AI 标注与人工标注，<span className="text-danger">不可恢复</span>。
+              聊天归档与消息本身不受影响，之后可以重新「扫描表情」收回来。
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" size="md" onClick={() => setConfirmClear(false)}>
+                取消
+              </Button>
+              <Button variant="danger" size="md" onClick={() => void runClear()} disabled={busy !== ""}>
+                {busy === "clear" ? <Spinner className="h-3 w-3" /> : null}
+                确认清空
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {confirmAll ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6">
           <button
@@ -599,6 +702,7 @@ export function StickersRoute() {
               {hits.min > 0 || hits.max > 0 ? ` · ${hits.label}` : ""}
               {source.key !== "all" ? ` · ${source.label}` : ""}）下的待标注表情逐张调用视觉模型，
               本次最多 60 张。每张都会消耗模型额度，耗时取决于网络与限速。
+              <span className="ml-1 text-tertiary">模型：{runModel || activeModel?.model}</span>
             </p>
             <p className="mt-2 text-micro text-tertiary">
               开始后每张卡片会显示 loading，处理完一张就撤掉一张；期间可以随时停止（关闭页面不会中断后台任务）。

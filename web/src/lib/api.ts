@@ -159,13 +159,14 @@ export const api = {
     status?: string,
     minHits?: number,
     maxHits?: number,
-    opts?: { keys?: string[]; withContext?: boolean; source?: string },
+    opts?: { keys?: string[]; withContext?: boolean; source?: string; model?: string },
   ) =>
     fetch("/api/stickers/classify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         modelId,
+        model: opts?.model,
         status,
         minHits,
         maxHits,
@@ -179,11 +180,11 @@ export const api = {
     }),
 
   // 单张表情打标：悬浮到卡片上点「AI 打标」，同步等模型返回。
-  stickerClassifyOne: (key: string, modelId: string, withContext = false) =>
+  stickerClassifyOne: (key: string, modelId: string, withContext = false, model = "") =>
     fetch(`/api/stickers/${encodeURIComponent(key)}/classify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelId, withContext }),
+      body: JSON.stringify({ modelId, model, withContext }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
       return r.json() as Promise<{ ok: boolean; item: StickerItem }>;
