@@ -280,7 +280,17 @@ func (s *Service) ClassifySticker(ctx context.Context, modelID, key string, with
 	if err != nil {
 		return sticker.Item{}, explainVisionError(err)
 	}
+	// 单张打标成功说明服务已恢复，顺手清掉上一次批量任务留下的错误横幅。
+	s.DismissStickerJobError()
 	return updated, nil
+}
+
+// DismissStickerJobError 清掉上一次任务的错误提示。
+//
+// 任务错误是持久化在内存快照里的，不主动清就会一直挂在页面上——
+// 供应商恢复、后续打标成功之后还显示红条，很容易让人以为又失败了。
+func (s *Service) DismissStickerJobError() {
+	s.updateStickerJob(func(j *StickerJob) { j.Error = "" })
 }
 
 // classifyModel 解析打标要用的模型与 Key：传空则退化为第一个模型。

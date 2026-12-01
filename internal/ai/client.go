@@ -157,10 +157,10 @@ func (c *Client) Stream(ctx context.Context, msgs []Message, tools []Tool, onTex
 			return nil, fmt.Errorf("请求模型服务失败: %w", err)
 		}
 
-		// 429 基本是服务商的 RPM/TPM 限流：按 Retry-After 等一会儿再试。
+		// 429 是限流、5xx 是供应商引擎临时不可用：都值得等一会儿重试。
 		// 深度检索一次分析会连发多个请求，直接报错等于让用户白等半程。
-		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
-			delay := retryAfter(resp, 5*time.Second)
+		if retryableStatus(resp.StatusCode) && attempt < maxRateLimitRetries {
+			delay := retryAfter(resp, 3*time.Second)
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 			resp.Body.Close()
 			lastErr = fmt.Errorf("模型服务限流（429）：%s", summarizeError(raw))
@@ -190,8 +190,18 @@ func (c *Client) Stream(ctx context.Context, msgs []Message, tools []Tool, onTex
 	return nil, lastErr
 }
 
-// maxRateLimitRetries 是 429 的最大重试次数（总共请求 1+2 次）。
+// maxRateLimitRetries 是限流/5xx 的最大重试次数（总共请求 1+2 次）。
 const maxRateLimitRetries = 2
+
+// retryableStatus 判断这个状态码值不值得重试：
+// 429 是限流，502/503/504 是供应商引擎临时不可用（如 inference_error）。
+func retryableStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
 
 // retryAfter 优先读服务商给的 Retry-After，缺失时退回 fallback；上限 30 秒，
 // 避免异常的响应头把界面卡死。

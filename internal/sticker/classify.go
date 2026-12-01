@@ -63,6 +63,8 @@ func (s *Store) Classify(
 
 	total := len(items)
 	done, okCount := 0, 0
+	// 连续失败计数：偶发失败跳过继续，连续 3 批失败说明服务真的挂了。
+	consecutiveFail := 0
 
 	for start := 0; start < total; start += batch {
 		if ctx.Err() != nil {
@@ -98,8 +100,28 @@ func (s *Store) Classify(
 		}
 		raw, err := vision(ctx, prompt, images)
 		if err != nil {
-			return okCount, err
+			if ctx.Err() != nil {
+				return okCount, ctx.Err()
+			}
+			// 供应商偶发 502（engine is not available）不该让整批作废：
+			// 跳过这一批、把这些 key 放行，继续标后面的；连续失败 3 批才整体报错。
+			consecutiveFail++
+			done += len(valid)
+			if onItem != nil {
+				for _, it := range valid {
+					onItem(it.Key)
+				}
+			}
+			if progress != nil {
+				progress(done, total, okCount,
+					fmt.Sprintf("模型服务异常，已跳过 %d 张：%v", len(valid), err))
+			}
+			if consecutiveFail >= 3 {
+				return okCount, err
+			}
+			continue
 		}
+		consecutiveFail = 0
 
 		results, perr := parseResults(raw, len(images))
 		if perr != nil {

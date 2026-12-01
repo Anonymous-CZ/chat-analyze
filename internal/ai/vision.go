@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -73,29 +72,48 @@ func (c *Client) Vision(ctx context.Context, prompt string, images []ImagePart) 
 		return "", err
 	}
 
-	url := strings.TrimRight(c.BaseURL, "/") + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-
 	httpClient := c.HTTP
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 120 * time.Second}
 	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("图片请求失败: %w", err)
-	}
-	defer resp.Body.Close()
 
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("模型服务返回 %d: %s", resp.StatusCode, summarizeError(raw))
+	url := c.endpoint()
+	var raw []byte
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if c.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		}
+
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("图片请求失败: %w", err)
+		}
+		raw, _ = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		code := resp.StatusCode
+		resp.Body.Close()
+
+		// 502/503/504（引擎临时不可用）和 429（限流）都等一下再试，
+		// 打标是几十张的批量任务，一张失败就整批报错太可惜。
+		if retryableStatus(code) && attempt < maxRateLimitRetries {
+			delay := retryAfter(resp, 3*time.Second)
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return "", ctx.Err()
+			}
+			continue
+		}
+		if code >= 400 {
+			return "", fmt.Errorf("模型服务返回 %d: %s", code, summarizeError(raw))
+		}
+		break
 	}
 
 	var out struct {

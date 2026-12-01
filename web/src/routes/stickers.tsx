@@ -43,6 +43,8 @@ export function StickersRoute() {
   const hits = HITS_FILTERS.find((f) => f.key === hitsKey) ?? HITS_FILTERS[0];
   const [picked, setPicked] = useState<string[]>([]);
   const [editing, setEditing] = useState<StickerItem | null>(null);
+  // 大图预览：非勾选模式下点卡片打开，勾选模式下点卡片仍是勾选。
+  const [preview, setPreview] = useState<StickerItem | null>(null);
   const [busy, setBusy] = useState("");
   // 单张打标是同步请求：记住是哪张在跑，卡片上显示「打标中…」。
   const [labelingKey, setLabelingKey] = useState("");
@@ -153,6 +155,15 @@ export function StickersRoute() {
     setBusy("");
   };
 
+  // 关闭服务端留下的错误横幅（不接口化清，刷新还会回来）。
+  const dismissJobError = async () => {
+    try {
+      setJob(await api.stickerDismissJob());
+    } catch {
+      setJob((prev) => (prev ? { ...prev, error: "" } : prev));
+    }
+  };
+
   // 单张打标：悬浮到卡片上点按钮，等模型返回后刷新这张卡。
   const labelOne = async (key: string) => {
     setErr("");
@@ -190,9 +201,6 @@ export function StickersRoute() {
       setErr(e instanceof Error ? e.message : String(e));
     }
   };
-
-  const toggle = (key: string) =>
-    setPicked((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 
   // 批量导出：后端返回 zip，这里转 blob 触发浏览器下载。
   const exportZip = async (keys: string[]) => {
@@ -344,24 +352,44 @@ export function StickersRoute() {
       {job && (job.message || job.error) ? (
         <div
           className={cn(
-            "mt-3 rounded-md border px-3 py-2 text-small",
+            "mt-3 flex items-start gap-2 rounded-md border px-3 py-2 text-small",
             job.error
               ? "border-danger/30 bg-danger/10 text-danger"
               : "border-line bg-panel text-secondary",
           )}
         >
-          {job.error || job.message}
-          {job.running && job.total > 0 ? (
-            <span className="ml-2 text-tertiary tnum">
-              {job.done}/{job.total}
-            </span>
+          <span className="min-w-0 flex-1">
+            {job.error || job.message}
+            {job.running && job.total > 0 ? (
+              <span className="ml-2 text-tertiary tnum">
+                {job.done}/{job.total}
+              </span>
+            ) : null}
+          </span>
+          {job.error ? (
+            <button
+              type="button"
+              onClick={() => void dismissJobError()}
+              className="shrink-0 text-micro text-tertiary hover:text-primary"
+              title="关闭这条错误提示"
+            >
+              关闭
+            </button>
           ) : null}
         </div>
       ) : null}
 
       {err ? (
-        <div className="mt-3 border-l-2 border-danger bg-danger/10 px-3 py-2 text-small text-danger">
-          {err}
+        <div className="mt-3 flex items-start gap-2 border-l-2 border-danger bg-danger/10 px-3 py-2 text-small text-danger">
+          <span className="min-w-0 flex-1">{err}</span>
+          <button
+            type="button"
+            onClick={() => setErr("")}
+            className="shrink-0 text-micro text-tertiary hover:text-primary"
+            title="关闭这条提示"
+          >
+            关闭
+          </button>
         </div>
       ) : null}
 
@@ -477,7 +505,7 @@ export function StickersRoute() {
               picked={picked.includes(it.key)}
               labeling={labelingKey === it.key || pendingKeys.has(it.key)}
               selectMode={selectMode}
-              onToggle={() => toggle(it.key)}
+              onPreview={() => setPreview(it)}
               onSelectStart={() => {
                 const target = !picked.includes(it.key);
                 dragRef.current = target;
@@ -542,6 +570,8 @@ export function StickersRoute() {
         </div>
       ) : null}
 
+      {preview ? <StickerZoom item={preview} onClose={() => setPreview(null)} /> : null}
+
       {editing ? (
         <EditDialog
           item={editing}
@@ -570,7 +600,7 @@ function StickerCard({
   picked,
   labeling,
   selectMode,
-  onToggle,
+  onPreview,
   onSelectStart,
   onSelectOver,
   onEdit,
@@ -581,7 +611,7 @@ function StickerCard({
   picked: boolean;
   labeling: boolean;
   selectMode: boolean;
-  onToggle: () => void;
+  onPreview: () => void;
   onSelectStart: () => void;
   onSelectOver: () => void;
   onEdit: () => void;
@@ -622,7 +652,8 @@ function StickerCard({
       ) : null}
       <button
         type="button"
-        onClick={selectMode ? undefined : onToggle}
+        onClick={selectMode ? undefined : onPreview}
+        title={selectMode ? undefined : "点击放大预览"}
         className={cn(
           "block w-full p-2 text-left",
           selectMode ? "cursor-crosshair" : "cursor-pointer",
@@ -699,6 +730,8 @@ function EditDialog({
   const [label, setLabel] = useState(item.label || item.aiLabel);
   const [tags, setTags] = useState((item.tags.length ? item.tags : item.aiTags).join("，"));
   const [saving, setSaving] = useState(false);
+  // 编辑弹窗里点图片也要能放大看细节。
+  const [zoom, setZoom] = useState(false);
 
   const save = async (status?: string) => {
     setSaving(true);
@@ -727,13 +760,18 @@ function EditDialog({
           </button>
         </div>
 
-        <div className="mt-3 flex h-[140px] items-center justify-center rounded-md bg-inset">
+        <button
+          type="button"
+          onClick={() => setZoom(true)}
+          title="点击放大预览"
+          className="mt-3 flex h-[140px] w-full cursor-pointer items-center justify-center rounded-md bg-inset transition-colors hover:bg-panel"
+        >
           <img
             src={api.stickerImage(item.key, item.ext)}
             alt="表情"
             className="max-h-[124px] max-w-full object-contain"
           />
-        </div>
+        </button>
 
         {item.aiLabel ? (
           <div className="mt-2 text-micro text-tertiary">
@@ -768,6 +806,44 @@ function EditDialog({
             {saving ? <Spinner className="h-3 w-3" /> : "确认标注"}
           </Button>
         </div>
+      </div>
+      {zoom ? <StickerZoom item={item} onClose={() => setZoom(false)} /> : null}
+    </div>
+  );
+}
+
+// StickerZoom 是表情大图预览：非勾选模式下点卡片、或在编辑弹窗里点图片时打开。
+function StickerZoom({ item, onClose }: { item: StickerItem; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-8"
+      onClick={onClose}
+    >
+      <img
+        src={api.stickerImage(item.key, item.ext)}
+        alt={item.label || item.aiLabel || "表情"}
+        className="relative z-10 max-h-[80vh] max-w-[80vw] object-contain"
+        onClick={(e) => e.stopPropagation()}
+      />
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="关闭"
+        className="absolute right-4 top-4 z-20 flex h-8 w-8 items-center justify-center rounded-md bg-elevated text-secondary hover:text-primary"
+      >
+        <X className="h-4 w-4" />
+      </button>
+      <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 text-micro text-tertiary">
+        {item.label || item.aiLabel || "（无标签）"} · ×{item.hits}
+        <span className="ml-2">Esc 关闭</span>
       </div>
     </div>
   );

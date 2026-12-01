@@ -56,6 +56,11 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 1 && parts[0] == "job" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, s.svc.StickerJob())
 
+	case len(parts) == 2 && parts[0] == "job" && parts[1] == "dismiss" && r.Method == http.MethodPost:
+		// 前端红条上的「关闭」：错误提示是服务端快照，不接口化清不掉。
+		s.svc.DismissStickerJobError()
+		writeJSON(w, http.StatusOK, s.svc.StickerJob())
+
 	case len(parts) == 1 && parts[0] == "lookup" && r.Method == http.MethodGet:
 		// 用消息里的 CDN 地址反查本地缓存：聊天流里只有地址的图片也能显示。
 		s.stickerLookup(w, r)

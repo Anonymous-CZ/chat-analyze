@@ -293,7 +293,10 @@ func (s *Store) List(status string, minHits, maxHits, limit int) ([]Item, Stats,
 	if len(conds) > 0 {
 		query += ` where ` + strings.Join(conds, ` and `)
 	}
-	query += ` order by (hits * 10 + ai_conf) desc, updated_at desc limit ?;`
+	// 排序必须是「打标前后不变」的：以前用 (hits*10 + ai_conf) + updated_at，
+	// 打标会同时改 ai_conf 与 updated_at，卡片当场就换位置，用户根本找不到刚标的那张。
+	// 引用次数仍是最有效的区分维度，同分按 key 固定顺序，保证刷新、打标都不重排。
+	query += ` order by hits desc, key asc limit ?;`
 	args = append(args, limit)
 
 	rows, err := s.db.Query(query, args...)

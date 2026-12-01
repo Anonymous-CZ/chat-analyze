@@ -187,6 +187,13 @@ export const api = {
       return r.json() as Promise<{ ok: boolean; item: StickerItem }>;
     }),
 
+  // 关闭上一次任务留下的错误提示（错误存在服务端快照里，刷新不会消失）。
+  stickerDismissJob: () =>
+    fetch("/api/stickers/job/dismiss", { method: "POST" }).then(async (r) => {
+      if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+      return r.json() as Promise<StickerJob>;
+    }),
+
   stickerClear: () =>
     fetch("/api/stickers/clear", { method: "POST" }).then((r) => r.json()),
 

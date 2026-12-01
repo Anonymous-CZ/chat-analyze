@@ -105,6 +105,44 @@ func TestClassifyReportsEachItem(t *testing.T) {
 	}
 }
 
+// 供应商偶发 502 时跳过这一批继续，而不是让整批作废。
+func TestClassifySkipsFailedChunk(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var items []Item
+	for _, k := range []string{"k1", "k2"} {
+		if err := st.Save(k, ".png", []byte("img-"+k), "wechat", ""); err != nil {
+			t.Fatal(err)
+		}
+		it, _ := st.Get(k)
+		items = append(items, it)
+	}
+
+	calls := 0
+	vision := func(_ context.Context, _ string, _ []ai.ImagePart) (string, error) {
+		calls++
+		if calls == 1 {
+			return "", errors.New(`模型服务返回 502: {"message":"engine is not available temporarily"}`)
+		}
+		return `[{"i":1,"label":"甲","tags":[],"confidence":0.7}]`, nil
+	}
+	var released []string
+	ok, err := st.Classify(context.Background(), items, vision, "m", 1, nil,
+		func(key string) { released = append(released, key) }, nil)
+	if err != nil {
+		t.Fatalf("单批失败不应中断整批: %v", err)
+	}
+	if ok != 1 {
+		t.Fatalf("成功数 = %d，期望 1", ok)
+	}
+	if len(released) != 2 {
+		t.Fatalf("两张都应放行（失败那张也不能一直 loading），实际 %v", released)
+	}
+}
+
 func TestClassifyOnePropagatesVisionError(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
