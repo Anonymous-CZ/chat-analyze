@@ -84,6 +84,15 @@ export const providerPresets: ProviderPreset[] = [
     contextWindow: 128000,
   },
   {
+    label: "Dyson Sphere Plan（shiruihua 中转）",
+    baseUrl: "https://openai.shiruihua.cn/v1",
+    model: "deepseek-v4.1-flash",
+    models: ["deepseek-v4.1-flash", "qwen3.5-9b", "gemini-3.8-flash"],
+    doc: "https://openai.shiruihua.cn/pricing",
+    note: "New API 聚合网关（站点名 Dyson Sphere Plan）。/pricing 需登录才显示完整模型与倍率；填好 Key 后点「拉取列表」拿当前真实清单，上面三个来自其公开榜单，仅供起步。",
+    contextWindow: 128000,
+  },
+  {
     label: "Ollama（本地）",
     baseUrl: "http://127.0.0.1:11434/v1",
     model: "qwen2.5:7b",
