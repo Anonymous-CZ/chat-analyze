@@ -68,6 +68,11 @@ type Service struct {
 	stickers   *sticker.Store
 	stickerJob stickerJobState
 
+	// classifyMu 保护打标队列：连点「AI 打标」是排队，而不是直接拒绝。
+	classifyMu      sync.Mutex
+	classifyQueue   []classifyTask
+	classifyRunning bool
+
 	// settings 是跨会话偏好（缓存位置等），读写都要串行化。
 	settingsMu   sync.Mutex
 	settings     Settings

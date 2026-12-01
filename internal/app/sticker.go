@@ -116,12 +116,22 @@ func (s *Service) StartStickerSync() error {
 	return nil
 }
 
-// StartStickerClassify 用指定模型给待标注的表情打标（后台执行）。
+// classifyTask 是一次「打标一批表情」的请求，也是队列元素。
+type classifyTask struct {
+	items      []sticker.Item
+	model      ai.Model
+	apiKey     string
+	batch      int
+	contextFor func(sticker.Item) string
+}
+
+// StartStickerClassify 用指定模型给待标注的表情打标（后台执行，可重复入队）。
 //
 // status / minHits / maxHits 来自页面筛选：只处理用户当前看得到的表情，
 // 避免「只看高引用」时仍然把整个库重新打一遍。
+// 连点「AI 打标」不再返回「已有任务在进行」：后来的请求进入队列，卡片立刻显示
+// loading，等前一批处理完自动继续。
 func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int, source, modelOverride string, keys []string, withContext bool) error {
-	store := s.assistant.Store()
 	model, apiKey, err := s.classifyModel(modelID, modelOverride)
 	if err != nil {
 		return err
@@ -153,13 +163,6 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 			return errors.New("没有待标注的表情，先点「扫描表情」")
 		}
 	}
-	keysOf := make([]string, 0, len(items))
-	for _, it := range items {
-		keysOf = append(keysOf, it.Key)
-	}
-	if err := s.beginStickerJob("classify", len(items), keysOf); err != nil {
-		return err
-	}
 
 	batch := 4
 	var contextFor func(sticker.Item) string
@@ -168,36 +171,116 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 		batch = 1
 		contextFor = s.stickerContext
 	}
+	task := classifyTask{items: items, model: model, apiKey: apiKey, batch: batch, contextFor: contextFor}
 
-	client := ai.NewClient(model, apiKey)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				s.endStickerJob(fmt.Errorf("打标异常: %v", r))
-			}
-		}()
-		vision := func(ctx context.Context, prompt string, images []ai.ImagePart) (string, error) {
-			if err := store.WaitTurn(ctx, model.ID); err != nil {
-				return "", err
-			}
-			return client.Vision(ctx, prompt, images)
+	keysOf := make([]string, 0, len(items))
+	for _, it := range items {
+		keysOf = append(keysOf, it.Key)
+	}
+
+	s.classifyMu.Lock()
+	// 先锁 job 快照再决定入队：扫描任务与打标共用同一个快照，
+	// 两边同时开始时必须有一方明确失败，否则进度语义会乱。
+	s.stickerJob.mu.Lock()
+	if s.stickerJob.job.Running && s.stickerJob.job.Kind != "classify" {
+		s.stickerJob.mu.Unlock()
+		s.classifyMu.Unlock()
+		return errors.New("正在扫描表情，等扫描结束再打标")
+	}
+	s.classifyQueue = append(s.classifyQueue, task)
+	if !s.stickerJob.job.Running {
+		s.stickerJob.job = StickerJob{
+			Running: true, Kind: "classify", Total: len(items), Keys: keysOf, StartedAt: time.Now(),
+			Message: fmt.Sprintf("已加入打标队列，共 %d 张", len(items)),
 		}
-		ok, err := s.stickers.Classify(context.Background(), items, vision, model.Name, batch, contextFor,
-			func(key string) {
-				// 每处理完一张就记下来，前端轮询到这里就把那张的 loading 撤掉。
-				s.updateStickerJob(func(j *StickerJob) {
-					j.DoneKeys = append(j.DoneKeys, key)
-				})
-			},
-			func(done, total, okCount int, msg string) {
-				s.updateStickerJob(func(j *StickerJob) {
-					j.Done, j.Total, j.OK, j.Message = done, total, okCount, msg
-				})
-			})
-		s.updateStickerJob(func(j *StickerJob) { j.OK = ok })
-		s.endStickerJob(explainVisionError(err))
-	}()
+	} else {
+		s.stickerJob.job.Total += len(items)
+		s.stickerJob.job.Keys = append(s.stickerJob.job.Keys, keysOf...)
+	}
+	s.stickerJob.mu.Unlock()
+
+	start := !s.classifyRunning
+	s.classifyRunning = true
+	s.classifyMu.Unlock()
+
+	if start {
+		go s.drainClassify()
+	}
 	return nil
+}
+
+// drainClassify 串行消费打标队列；处理完一批继续下一批。
+func (s *Service) drainClassify() {
+	defer func() {
+		if r := recover(); r != nil {
+			s.updateStickerJob(func(j *StickerJob) { j.Error = fmt.Sprintf("打标异常: %v", r) })
+			s.classifyMu.Lock()
+			s.classifyRunning = false
+			s.classifyMu.Unlock()
+			s.endStickerJob(nil)
+		}
+	}()
+
+	for {
+		s.classifyMu.Lock()
+		if len(s.classifyQueue) == 0 {
+			// 在同一把锁里收尾：否则新请求刚入队就被这里置为已完成。
+			s.classifyRunning = false
+			s.stickerJob.mu.Lock()
+			s.stickerJob.job.Running = false
+			s.stickerJob.job.EndedAt = time.Now()
+			s.stickerJob.mu.Unlock()
+			s.classifyMu.Unlock()
+			return
+		}
+		task := s.classifyQueue[0]
+		s.classifyQueue = s.classifyQueue[1:]
+		s.classifyMu.Unlock()
+
+		s.runClassifyTask(task)
+	}
+}
+
+// runClassifyTask 执行一批打标，并逐张回报完成情况。
+func (s *Service) runClassifyTask(task classifyTask) {
+	store := s.assistant.Store()
+	client := ai.NewClient(task.model, task.apiKey)
+	vision := func(ctx context.Context, prompt string, images []ai.ImagePart) (string, error) {
+		if err := store.WaitTurn(ctx, task.model.ID); err != nil {
+			return "", err
+		}
+		return client.Vision(ctx, prompt, images)
+	}
+
+	s.classifyMu.Lock()
+	queued := len(s.classifyQueue)
+	s.classifyMu.Unlock()
+
+	ok, err := s.stickers.Classify(context.Background(), task.items, vision, task.model.Name, task.batch, task.contextFor,
+		func(key string) {
+			// 每处理完一张就记下来，前端轮询到这里就把那张的 loading 撤掉。
+			s.updateStickerJob(func(j *StickerJob) {
+				j.DoneKeys = append(j.DoneKeys, key)
+				j.Done++
+			})
+		},
+		func(done, total, okCount int, msg string) {
+			s.updateStickerJob(func(j *StickerJob) {
+				j.Message = msg
+				if queued > 0 {
+					j.Message = fmt.Sprintf("%s（队列还有 %d 批）", msg, queued)
+				}
+			})
+		})
+	s.updateStickerJob(func(j *StickerJob) {
+		j.OK += ok
+		if err != nil {
+			j.Error = explainVisionError(err).Error()
+		} else {
+			// 后续批次成功说明服务恢复，旧错误不再留着。
+			j.Error = ""
+		}
+	})
 }
 
 // stickerContext 取这张表情首次出现位置前后的聊天记录，供模型判断语气。

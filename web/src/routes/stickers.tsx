@@ -418,7 +418,6 @@ export function StickersRoute() {
             onClick={() => setConfirmAll(true)}
             disabled={
               busy !== "" ||
-              running ||
               (models.data?.models?.length ?? 0) === 0 ||
               filter === "reviewed" ||
               filter === "ignored"
@@ -564,7 +563,7 @@ export function StickersRoute() {
               variant="secondary"
               size="sm"
               onClick={() => runClassify(picked)}
-              disabled={busy !== "" || running || (models.data?.models?.length ?? 0) === 0}
+              disabled={busy !== "" || (models.data?.models?.length ?? 0) === 0}
               title={withContext ? "带上表情出现处的聊天记录一起打标" : "只按图片内容打标"}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -705,7 +704,10 @@ export function StickersRoute() {
               <span className="ml-1 text-tertiary">模型：{runModel || activeModel?.model}</span>
             </p>
             <p className="mt-2 text-micro text-tertiary">
-              开始后每张卡片会显示 loading，处理完一张就撤掉一张；期间可以随时停止（关闭页面不会中断后台任务）。
+              开始后每张卡片会显示 loading，处理完一张就撤掉一张。
+              {running
+                ? "当前已有打标任务在跑，本次会加入队列，等前面的批次处理完自动继续。"
+                : "可以重复点击，后来的批次会进入队列；关闭页面不会中断后台任务。"}
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" size="md" onClick={() => setConfirmAll(false)}>
