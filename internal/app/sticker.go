@@ -120,7 +120,7 @@ func (s *Service) StartStickerSync() error {
 //
 // status / minHits / maxHits 来自页面筛选：只处理用户当前看得到的表情，
 // 避免「只看高引用」时仍然把整个库重新打一遍。
-func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int, keys []string, withContext bool) error {
+func (s *Service) StartStickerClassify(modelID string, status string, minHits, maxHits int, source string, keys []string, withContext bool) error {
 	store := s.assistant.Store()
 	model, apiKey, err := s.classifyModel(modelID)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *Service) StartStickerClassify(modelID string, status string, minHits, m
 			return errors.New("选中的表情都不在库里，先点「扫描表情」")
 		}
 	} else {
-		items, err = s.stickers.PendingForAI(status, minHits, maxHits, 60)
+		items, err = s.stickers.PendingForAI(status, minHits, maxHits, source, 60)
 		if err != nil {
 			return err
 		}

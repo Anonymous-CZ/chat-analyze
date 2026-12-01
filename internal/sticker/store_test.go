@@ -2,6 +2,37 @@ package sticker
 
 import "testing"
 
+// 来源筛选：列表与「待打标」都要按微信 / 钉钉收窄。
+func TestListFiltersBySource(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Save("w1", ".png", []byte("wechat-img"), "wechat", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save("d1", ".png", []byte("ding-img"), "dingtalk", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	items, _, err := st.List("all", 0, 0, "wechat", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Key != "w1" {
+		t.Fatalf("微信筛选结果错误: %+v", items)
+	}
+
+	pending, err := st.PendingForAI("all", 0, 0, "dingtalk", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Key != "d1" {
+		t.Fatalf("钉钉待打标结果错误: %+v", pending)
+	}
+}
+
 func TestListAndPendingFilterByHits(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
@@ -19,7 +50,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	all, stats, err := st.List("all", 0, 0, 100)
+	all, stats, err := st.List("all", 0, 0, "", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +58,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 		t.Fatalf("全量列表错误: %d 条 / %+v", len(all), stats)
 	}
 
-	filtered, _, err := st.List("all", 2, 0, 100)
+	filtered, _, err := st.List("all", 2, 0, "", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +67,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 	}
 
 	// 「仅 1 次」用来找混进来的照片。
-	once, _, err := st.List("all", 0, 1, 100)
+	once, _, err := st.List("all", 0, 1, "", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +76,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 	}
 
 	// AI 打标必须跟随同一套筛选。
-	pending, err := st.PendingForAI("all", 2, 0, 10)
+	pending, err := st.PendingForAI("all", 2, 0, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +84,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 		t.Fatalf("AI 待标注未应用引用次数筛选: %+v", pending)
 	}
 
-	pending, err = st.PendingForAI("all", 0, 0, 10)
+	pending, err = st.PendingForAI("all", 0, 0, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +95,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 	if _, err := st.Bulk([]string{"key-a"}, "ignore"); err != nil {
 		t.Fatal(err)
 	}
-	pending, err = st.PendingForAI("all", 0, 0, 10)
+	pending, err = st.PendingForAI("all", 0, 0, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +103,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 		t.Fatalf("已忽略的条目不应再次打标: %+v", pending)
 	}
 
-	pending, err = st.PendingForAI("ignored", 0, 0, 10)
+	pending, err = st.PendingForAI("ignored", 0, 0, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +111,7 @@ func TestListAndPendingFilterByHits(t *testing.T) {
 		t.Fatalf("已忽略筛选下不应有可打标条目: %+v", pending)
 	}
 
-	pending, err = st.PendingForAI("new", 5, 0, 10)
+	pending, err = st.PendingForAI("new", 5, 0, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

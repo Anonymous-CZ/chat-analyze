@@ -41,13 +41,14 @@ func (s *Server) handleStickers(w http.ResponseWriter, r *http.Request) {
 			MinHits int    `json:"minHits"`
 			MaxHits int    `json:"maxHits"`
 			// Keys 非空时只处理手动勾选的表情，忽略筛选条件。
-			Keys []string `json:"keys"`
+			Keys   []string `json:"keys"`
+			Source string   `json:"source"`
 			// WithContext 为 true 时把表情出现处的聊天记录一并送给模型。
 			WithContext bool `json:"withContext"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
-		// 打标范围与页面筛选一致：只处理当前状态 / 引用次数下的表情。
-		if err := s.svc.StartStickerClassify(in.ModelID, in.Status, in.MinHits, in.MaxHits, in.Keys, in.WithContext); err != nil {
+		// 打标范围与页面筛选一致：只处理当前状态 / 引用次数 / 来源下的表情。
+		if err := s.svc.StartStickerClassify(in.ModelID, in.Status, in.MinHits, in.MaxHits, in.Source, in.Keys, in.WithContext); err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -138,8 +139,9 @@ func (s *Server) listStickers(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	minHits := queryInt(r, "minHits", 0)
 	maxHits := queryInt(r, "maxHits", 0)
+	source := r.URL.Query().Get("source")
 	limit := queryInt(r, "limit", 500)
-	items, stats, err := s.svc.Stickers().List(status, minHits, maxHits, limit)
+	items, stats, err := s.svc.Stickers().List(status, minHits, maxHits, source, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

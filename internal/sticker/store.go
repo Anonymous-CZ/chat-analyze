@@ -268,7 +268,7 @@ func (s *Store) OpenImage(key string) (*os.File, string, int64, error) {
 //
 // 引用次数是区分「真表情」和「混进来的照片」最有效的维度：
 // 群里反复使用的表情 hits 会明显更高，误收的方形照片通常只出现一次。
-func (s *Store) List(status string, minHits, maxHits, limit int) ([]Item, Stats, error) {
+func (s *Store) List(status string, minHits, maxHits int, source string, limit int) ([]Item, Stats, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -289,6 +289,11 @@ func (s *Store) List(status string, minHits, maxHits, limit int) ([]Item, Stats,
 	if maxHits > 0 {
 		conds = append(conds, `hits <= ?`)
 		args = append(args, maxHits)
+	}
+	if source != "" && source != "all" {
+		// sources 是逗号分隔的多来源标记（wechat / dingtalk），用 instr 精确匹配。
+		conds = append(conds, `instr(sources, ?) > 0`)
+		args = append(args, source)
 	}
 	if len(conds) > 0 {
 		query += ` where ` + strings.Join(conds, ` and `)
@@ -394,7 +399,7 @@ func (s *Store) Bulk(keys []string, action string) (int, error) {
 // status / minHits 与页面上的筛选一致：AI 只处理当前筛选结果，
 // 避免明明只看「高引用」或「未标注」，却把整个库都重新打一遍。
 // status 为 all / 空时取 new+ai（人工结论与已忽略的绝不覆盖）。
-func (s *Store) PendingForAI(status string, minHits, maxHits, limit int) ([]Item, error) {
+func (s *Store) PendingForAI(status string, minHits, maxHits int, source string, limit int) ([]Item, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if limit <= 0 || limit > 500 {
@@ -421,10 +426,14 @@ func (s *Store) PendingForAI(status string, minHits, maxHits, limit int) ([]Item
 		conds = append(conds, `hits <= ?`)
 		args = append(args, maxHits)
 	}
+	if source != "" && source != "all" {
+		conds = append(conds, `instr(sources, ?) > 0`)
+		args = append(args, source)
+	}
 	args = append(args, limit)
 
 	query := selectCols + ` where ` + strings.Join(conds, ` and `) +
-		` order by hits desc, updated_at desc limit ?;`
+		` order by hits desc, key asc limit ?;`
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err

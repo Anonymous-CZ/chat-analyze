@@ -32,6 +32,13 @@ const HITS_FILTERS = [
   { key: "ge20", label: "≥ 20 次", min: 20, max: 0 },
 ];
 
+// 来源筛选：归档里可能同时有微信和钉钉，混在一起时按来源收窄。
+const SOURCES = [
+  { key: "all", label: "全部来源" },
+  { key: "wechat", label: "微信" },
+  { key: "dingtalk", label: "钉钉" },
+];
+
 const STATUS_META: Record<string, { label: string; tone: "neutral" | "accent" | "success" | "warning" }> = {
   new: { label: "未标注", tone: "neutral" },
   ai: { label: "AI 待核对", tone: "accent" },
@@ -47,6 +54,9 @@ export function StickersRoute() {
   // 引用次数区间：真表情会被反复引用，混进来的照片通常只出现一次。
   const [hitsKey, setHitsKey] = useState("all");
   const hits = HITS_FILTERS.find((f) => f.key === hitsKey) ?? HITS_FILTERS[0];
+  // 来源筛选：微信 / 钉钉 / 全部。
+  const [sourceKey, setSourceKey] = useState("all");
+  const source = SOURCES.find((s) => s.key === sourceKey) ?? SOURCES[0];
   const [picked, setPicked] = useState<string[]>([]);
   const [editing, setEditing] = useState<StickerItem | null>(null);
   // 大图预览：非勾选模式下点卡片打开，勾选模式下点卡片仍是勾选。
@@ -68,8 +78,8 @@ export function StickersRoute() {
   const [job, setJob] = useState<StickerJob | null>(null);
 
   const list = useQuery({
-    queryKey: ["stickers", filter, hitsKey],
-    queryFn: () => api.stickers(filter, hits.min, hits.max),
+    queryKey: ["stickers", filter, hitsKey, sourceKey],
+    queryFn: () => api.stickers(filter, hits.min, hits.max, source.key),
   });
   const models = useQuery({ queryKey: ["models"], queryFn: api.models });
   const [modelId, setModelId] = useState("");
@@ -94,7 +104,7 @@ export function StickersRoute() {
   useEffect(() => {
     if (!running) return;
     const timer = window.setInterval(async () => {
-      const res = await api.stickers(filter, hits.min, hits.max);
+      const res = await api.stickers(filter, hits.min, hits.max, source.key);
       setJob(res.job);
       if (!res.job.running) {
         setJob(res.job);
@@ -102,7 +112,7 @@ export function StickersRoute() {
       }
     }, 800);
     return () => window.clearInterval(timer);
-  }, [running, filter, hitsKey, qc]);
+  }, [running, filter, hitsKey, sourceKey, qc]);
 
   // 两个开关都记住状态：勾选模式与联合上下文属于使用习惯，不该每次进页面重设。
   useEffect(() => {
@@ -131,6 +141,13 @@ export function StickersRoute() {
     [models.data, modelId],
   );
 
+  // 供应商 / 模型两级选择：同一个供应商下可以配多个模型（例如文本与视觉各一），
+  // 先按 name 分组，再在组内选具体 model。
+  const modelList = models.data?.models ?? [];
+  const providerNames = Array.from(new Set(modelList.map((m) => m.name || m.model)));
+  const activeProvider = activeModel ? activeModel.name || activeModel.model : providerNames[0] ?? "";
+  const providerModels = modelList.filter((m) => (m.name || m.model) === activeProvider);
+
   const runSync = async () => {
     setErr("");
     setBusy("sync");
@@ -151,6 +168,7 @@ export function StickersRoute() {
         await api.stickerClassify(activeModel?.id ?? "", filter, hits.min, hits.max, {
           keys,
           withContext,
+          source: source.key,
         }),
       );
       if (keys.length > 0) setPicked([]);
@@ -240,14 +258,30 @@ export function StickersRoute() {
         </div>
         <div className="ml-auto flex items-center gap-2">
           <select
+            value={activeProvider}
+            onChange={(e) => {
+              const first = modelList.find((m) => (m.name || m.model) === e.target.value);
+              if (first) setModelId(first.id);
+            }}
+            title="供应商（模型服务）"
+            className="h-8 max-w-[160px] cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+          >
+            {providerNames.length === 0 ? <option value="">未配置模型</option> : null}
+            {providerNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
             value={activeModel?.id ?? ""}
             onChange={(e) => setModelId(e.target.value)}
-            className="h-8 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+            title="该供应商下配置的模型"
+            className="h-8 max-w-[180px] cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
           >
-            {(models.data?.models?.length ?? 0) === 0 ? <option value="">未配置模型</option> : null}
-            {models.data?.models.map((m) => (
+            {providerModels.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name}
+                {m.model}
               </option>
             ))}
           </select>
@@ -441,6 +475,18 @@ export function StickersRoute() {
             </option>
           ))}
         </select>
+        <select
+          value={sourceKey}
+          onChange={(e) => setSourceKey(e.target.value)}
+          title="按表情来源筛选"
+          className="h-7 cursor-pointer rounded-md border border-line-strong bg-inset px-1.5 text-small text-secondary focus:border-accent focus:outline-none"
+        >
+          {SOURCES.map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.label}
+            </option>
+          ))}
+        </select>
         <span className="ml-1 text-micro text-tertiary tnum">{items.length} 张</span>
         {hits.min > 0 || hits.max > 0 ? (
           <span className="text-micro text-tertiary">AI 打标只处理这些</span>
@@ -550,7 +596,8 @@ export function StickersRoute() {
             </div>
             <p className="mt-3 text-small text-secondary">
               将对当前筛选（{FILTERS.find((f) => f.key === filter)?.label ?? "全部"}
-              {hits.min > 0 || hits.max > 0 ? ` · ${hits.label}` : ""}）下的待标注表情逐张调用视觉模型，
+              {hits.min > 0 || hits.max > 0 ? ` · ${hits.label}` : ""}
+              {source.key !== "all" ? ` · ${source.label}` : ""}）下的待标注表情逐张调用视觉模型，
               本次最多 60 张。每张都会消耗模型额度，耗时取决于网络与限速。
             </p>
             <p className="mt-2 text-micro text-tertiary">

@@ -134,12 +134,13 @@ export const api = {
 
   models: () => getJSON<{ models: ModelView[] }>("/api/ai/models"),
 
-  stickers: (status?: string, minHits?: number, maxHits?: number) =>
+  stickers: (status?: string, minHits?: number, maxHits?: number, source?: string) =>
     getJSON<{ items: StickerItem[]; stats: StickerStats; job: StickerJob }>(
       `/api/stickers?${qs({
         status: status && status !== "all" ? status : undefined,
         minHits: minHits && minHits > 0 ? minHits : undefined,
         maxHits: maxHits && maxHits > 0 ? maxHits : undefined,
+        source: source && source !== "all" ? source : undefined,
       })}`,
     ),
 
@@ -158,7 +159,7 @@ export const api = {
     status?: string,
     minHits?: number,
     maxHits?: number,
-    opts?: { keys?: string[]; withContext?: boolean },
+    opts?: { keys?: string[]; withContext?: boolean; source?: string },
   ) =>
     fetch("/api/stickers/classify", {
       method: "POST",
@@ -168,6 +169,7 @@ export const api = {
         status,
         minHits,
         maxHits,
+        source: opts?.source,
         keys: opts?.keys,
         withContext: opts?.withContext,
       }),
