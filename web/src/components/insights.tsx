@@ -6,6 +6,7 @@ import { dayKey, pad, sourceLabel } from "../lib/format";
 import { useTheme } from "../lib/theme";
 import { chartTooltip, chartTokens, EChart, type ChartOption } from "./echart";
 import { calendarYear } from "./insights-calendar";
+import { Relationship } from "./relationship";
 import { Button, EmptyState, Panel, Select, Spinner } from "./ui";
 
 type Params = Record<string, string | number | undefined>;
@@ -38,12 +39,12 @@ interface InsightData {
   selfMessages: number;
 }
 
-async function loadInsights(params: Params, signal: AbortSignal): Promise<InsightData> {
+async function loadInsights<T>(params: Params, signal: AbortSignal, path = "/api/insights"): Promise<T> {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") search.set(key, String(value));
   }
-  const response = await fetch(`/api/insights?${search}`, { signal });
+  const response = await fetch(`${path}?${search}`, { signal });
   if (!response.ok) {
     const reason = await response.json().catch(() => null);
     throw new Error(reason?.error || `统计失败（${response.status}）`);
@@ -58,9 +59,40 @@ function share(count: number, total: number) {
 }
 
 export function Insights({ params }: { params: Params }) {
+  const [tab, setTab] = useState("总览");
+  const relation = tab === "关系";
+  const query = useQuery({
+    queryKey: ["relationship", params],
+    queryFn: ({ signal }) => loadInsights<import("../lib/relationship").RelationshipData>(
+      params, signal, "/api/insights/relationship"
+    ),
+    enabled: relation,
+    retry: false,
+  });
+  return (
+    <>
+      <nav aria-label="洞察视图" className="mb-4 flex gap-5 border-b border-line">
+        {["总览", "关系"].map((name) => (
+          <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
+            className="border-b-2 border-transparent px-2 pb-2 text-body font-medium text-secondary hover:text-primary aria-pressed:border-accent aria-pressed:text-accent-hover">
+            {name}
+          </button>
+        ))}
+      </nav>
+      {!relation ? <Overview params={params} /> : query.isError ? (
+        <EmptyState title="无法加载关系统计" desc={query.error.message}
+          action={<Button onClick={() => query.refetch()}>重试</Button>} />
+      ) : query.data ? <Relationship data={query.data} /> : (
+        <div className="flex justify-center gap-2 py-16" role="status"><Spinner /> 正在统计对话…</div>
+      )}
+    </>
+  );
+}
+
+function Overview({ params }: { params: Params }) {
   const { data, isError, error, refetch } = useQuery({
     queryKey: ["insights", params],
-    queryFn: ({ signal }) => loadInsights(params, signal),
+    queryFn: ({ signal }) => loadInsights<InsightData>(params, signal),
     retry: false,
   });
   const meta = useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: Infinity });
