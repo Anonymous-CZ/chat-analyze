@@ -110,6 +110,9 @@ export const api = {
   overview: (params: { source?: string; account?: string } = {}) =>
     getJSON<Overview>(`/api/overview?${qs(params)}`),
 
+  footprint: (params: { source?: string; account?: string; timezone: string }, signal: AbortSignal) =>
+    getJSON<import("./footprint").Footprint>(`/api/insights/footprint?${qs({ ...params, scope: "all" })}`, signal),
+
   sync: (rebuild = false) =>
     fetch(`/api/sync${rebuild ? "?rebuild=1" : ""}`, { method: "POST" }).then(
       async (r) => {

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   FileInput,
+  Footprints,
   LayoutDashboard,
   MessagesSquare,
   Monitor,
@@ -21,6 +22,7 @@ import { Button } from "./ui";
 const NAV: Array<{ name: RouteName; label: string; icon: ReactNode; title?: string }> = [
   { name: "overview", label: "概览", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
   { name: "chat", label: "会话", icon: <MessagesSquare className="h-3.5 w-3.5" /> },
+  { name: "footprint", label: "足迹", icon: <Footprints className="h-4 w-4" aria-hidden="true" /> },
   { name: "stickers", label: "表情", icon: <Smile className="h-3.5 w-3.5" /> },
   {
     name: "export",
@@ -38,7 +40,7 @@ export function TopBar() {
         type="button"
         onClick={() => navigate("overview")}
         aria-label="chat-analyze 概览"
-        className="flex shrink-0 items-center gap-2 rounded-md text-subhead font-semibold text-primary transition-colors hover:text-accent-hover sm:pr-2"
+        className="hidden shrink-0 items-center gap-2 rounded-md text-subhead font-semibold text-primary transition-colors hover:text-accent-hover min-[360px]:flex sm:pr-2"
       >
         <span className="flex h-6 w-6 items-center justify-center rounded-sm bg-accent text-micro font-bold text-inverse">
           ca
@@ -68,10 +70,10 @@ export function TopBar() {
           title="设置"
           aria-label="设置"
           aria-current={route.name === "settings" ? "page" : undefined}
-          className="px-1.5 min-[480px]:px-3 aria-[current=page]:border-accent aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent-hover"
+          className="px-1.5 min-[520px]:px-3 aria-[current=page]:border-accent aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent-hover"
         >
           <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="hidden min-[480px]:inline">设置</span>
+          <span className="hidden min-[520px]:inline">设置</span>
         </Button>
 
         <ThemeButton />
@@ -168,7 +170,7 @@ function NavTab({
       title={title ?? label}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex h-full shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-1 text-small transition-colors duration-150 ease-calm focus-visible:-outline-offset-2 min-[480px]:flex-row min-[480px]:gap-1.5 sm:px-3",
+        "relative flex h-full shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-0.5 text-small transition-colors duration-150 ease-calm focus-visible:-outline-offset-2 min-[360px]:px-1 min-[520px]:flex-row min-[520px]:gap-1.5 sm:px-3",
         active ? "text-primary" : "text-secondary hover:text-primary",
       )}
     >
@@ -223,7 +225,7 @@ function ThemeButton() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { route } = useApp();
-  const scoped = route.name === "chat" || route.name === "overview";
+  const scoped = route.name === "chat" || route.name === "overview" || route.name === "footprint";
   return (
     <div className="min-h-full bg-base">
       <TopBar />
