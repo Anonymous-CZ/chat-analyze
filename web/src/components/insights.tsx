@@ -289,10 +289,10 @@ function Heatmap({
         )}
       </div>
       <div data-heatmap="true" className="relative">
-        <div className="overflow-x-auto pb-1">
+        <div className="overflow-x-auto pb-1" onScroll={() => setHover(null)}>
           <div
-            className="grid min-w-[1020px] items-center gap-px text-micro text-secondary sm:gap-[2px]"
-            style={{ gridTemplateColumns: `1.75rem repeat(${weeks},18px)` }}
+            className="grid items-center gap-[3px] text-small text-secondary"
+            style={{ gridTemplateColumns: `2.25rem repeat(${weeks}, minmax(15px, 1fr))` }}
             onMouseLeave={() => setHover(null)}
           >
             {days
@@ -300,15 +300,14 @@ function Heatmap({
               .map((d) => (
                 <span
                   key={d.date}
-                  className="whitespace-nowrap"
-                  style={{ gridColumn: d.week + 2, gridRow: 1 }}
+                  className="whitespace-nowrap pb-1 font-medium"
+                  style={{ gridColumn: `${d.week + 2} / span 3`, gridRow: 1 }}
                 >
-                  {Number(d.date.slice(5, 7))}
-                  <span className="hidden sm:inline">月</span>
+                  {Number(d.date.slice(5, 7))}月
                 </span>
               ))}
             {["周一", "周三", "周五", "周日"].map((label, i) => (
-              <span key={label} className="leading-none" style={{ gridColumn: 1, gridRow: 2 + i * 2 }}>
+              <span key={label} className="sticky left-0 z-10 rounded bg-panel leading-none" style={{ gridColumn: 1, gridRow: 2 + i * 2 }}>
                 {label}
               </span>
             ))}
@@ -321,7 +320,7 @@ function Heatmap({
                   role="img"
                   aria-label={label}
                   onPointerEnter={(e) => showHover(e, date, count)}
-                  className="aspect-square rounded-[2px] hover:ring-1 hover:ring-accent"
+                  className="aspect-square w-full rounded-[4px] hover:ring-1 hover:ring-accent"
                   style={{
                     gridColumn: week + 2,
                     gridRow: row + 2,
@@ -364,11 +363,17 @@ function Heatmap({
           </div>
         )}
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 text-micro text-secondary tnum">
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-secondary tnum">
         <span>{hover ? `${hover.date} · ${number.format(hover.count)} 条` : "每格代表一天"}</span>
         {max > 0 && (
           <span className="ml-auto flex items-center gap-2">
-            0 <span className="h-2 w-20 rounded-full bg-gradient-to-r from-line via-accent/50 to-accent" />{" "}
+            0
+            <span className="flex gap-1" aria-hidden="true">
+              {[0, 0.25, 0.5, 0.75, 1].map((opacity) => (
+                <span key={opacity} className="size-3.5 rounded-sm bg-line"
+                  style={opacity ? { background: `rgb(var(--accent) / ${opacity})` } : undefined} />
+              ))}
+            </span>
             {number.format(max)} 条
           </span>
         )}
