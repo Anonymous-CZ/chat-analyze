@@ -36,13 +36,35 @@ func (c *TypeCounts) add(kind model.Kind, length int) {
 	(*hist)[length]++
 }
 
-type TypeMember struct {
+type MemberIdentity struct {
 	Source  string `json:"source"`
 	Account string `json:"account"`
 	Sender  string `json:"sender"`
 	Self    bool   `json:"self"`
 	Name    string `json:"name"`
+}
+
+type TypeMember struct {
+	MemberIdentity
 	TypeCounts
+}
+
+// 私聊中 sender_id 可以是 session_id。仅在群聊中排除以群 ID 代替成员的记录。
+const memberColumns = `m.source,m.account,coalesce(m.is_self,0),
+ case when m.sender_id=m.session_id and exists (
+ select 1 from session s where s.source=m.source and s.account=m.account and s.session_id=m.session_id and s.type='group'
+ ) then '' else coalesce(m.sender_id,'') end,coalesce(m.sender_name,'')`
+
+type memberKey struct{ source, account, sender string }
+
+func (k *memberKey) identify(self bool, name string) (MemberIdentity, bool) {
+	self = self || (k.source == "wechat" && k.sender == k.account && k.account != "")
+	if self {
+		k.sender, name = "", "我"
+	} else if strings.TrimSpace(k.sender) == "" {
+		return MemberIdentity{}, false
+	}
+	return MemberIdentity{Source: k.source, Account: k.account, Sender: k.sender, Self: self, Name: name}, true
 }
 
 type TypeStats struct {
@@ -55,11 +77,7 @@ func (x *Index) TypeStats(ctx context.Context, o InsightsOptions) (TypeStats, er
 	if err != nil {
 		return TypeStats{}, err
 	}
-	// 私聊中 sender_id 可以是 session_id。仅在群聊中排除以群 ID 代替成员的记录。
-	rows, err := x.db.QueryContext(ctx, `select m.source,m.account,coalesce(m.is_self,0),
- case when m.sender_id=m.session_id and exists (
- select 1 from session s where s.source=m.source and s.account=m.account and s.session_id=m.session_id and s.type='group'
- ) then '' else coalesce(m.sender_id,'') end,coalesce(m.sender_name,''),m.kind,
+	rows, err := x.db.QueryContext(ctx, `select `+memberColumns+`,m.kind,
  case m.kind when 'text' then coalesce(m.text,'') when 'voice' then coalesce(m.voice_text,'') else '' end
  from msg m where `+where, args...)
 	if err != nil {
@@ -70,11 +88,10 @@ func (x *Index) TypeStats(ctx context.Context, o InsightsOptions) (TypeStats, er
 	for _, spec := range model.AllKinds() {
 		placeholders[spec.Placeholder] = true
 	}
-	type identity struct{ source, account, sender string }
-	members := make(map[identity]*TypeMember)
+	members := make(map[memberKey]*TypeMember)
 	out := TypeStats{Members: []*TypeMember{}}
 	for rows.Next() {
-		var key identity
+		var key memberKey
 		var name, body string
 		var self bool
 		var kind model.Kind
@@ -87,22 +104,19 @@ func (x *Index) TypeStats(ctx context.Context, o InsightsOptions) (TypeStats, er
 			length = utf8.RuneCountInString(body)
 		}
 		out.All.add(kind, length)
-		self = self || (key.source == "wechat" && key.sender == key.account && key.account != "")
-		if self {
-			key.sender = ""
-			name = "我"
-		} else if strings.TrimSpace(key.sender) == "" {
+		id, ok := key.identify(self, name)
+		if !ok {
 			// 不用昵称推断身份，无法归属的记录只进入全部成员。
 			continue
 		}
 		member := members[key]
 		if member == nil {
-			member = &TypeMember{Source: key.source, Account: key.account, Sender: key.sender, Self: self}
+			member = &TypeMember{MemberIdentity: id}
 			members[key] = member
 			out.Members = append(out.Members, member)
 		}
-		if name != "" && (member.Name == "" || name < member.Name) {
-			member.Name = name
+		if id.Name != "" && (member.Name == "" || id.Name < member.Name) {
+			member.Name = id.Name
 		}
 		member.add(kind, length)
 	}

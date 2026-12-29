@@ -38,6 +38,8 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	var result any
 	switch r.URL.Path {
+	case "/api/insights/time":
+		result, err = s.svc.Index().TimeStats(r.Context(), o)
 	case "/api/insights/types":
 		result, err = s.svc.Index().TypeStats(r.Context(), o)
 	case "/api/insights/journey":
