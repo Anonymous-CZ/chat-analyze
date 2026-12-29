@@ -5,16 +5,17 @@ export type Counts = {
   text: Histogram | null;
   voice: Histogram | null;
 };
-export type Member = Counts & {
+export type Identity = {
   source: string;
   account: string;
   sender: string;
   name: string;
   self: boolean;
 };
+export type Member = Counts & Identity;
 export type TypeStats = { all: Counts; members: Member[] };
 
-export function memberKey(m: Member) {
+export function memberKey(m: Identity) {
   return JSON.stringify([m.source, m.account, m.self, m.sender]);
 }
 

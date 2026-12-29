@@ -9,6 +9,8 @@ import { calendarYear } from "./insights-calendar";
 import { Relationship } from "./relationship";
 import { Journey } from "./journey";
 import { TypesView } from "./types-view";
+import { TimeView } from "./time-view";
+import type { TimeStats } from "../lib/time-stats";
 import type { TypeStats } from "../lib/type-stats";
 import type { JourneyData } from "../lib/journey";
 import { Button, EmptyState, Panel, Select, Spinner } from "./ui";
@@ -65,6 +67,13 @@ function share(count: number, total: number) {
 export function Insights({ params }: { params: Params }) {
   const [tab, setTab] = useState("总览");
   const relation = tab === "关系";
+  const time = useQuery({
+    queryKey: ["insights", "time", params],
+    queryFn: ({ signal }) => loadInsights<TimeStats>(params, signal, "/api/insights/time"),
+    enabled: tab === "时间",
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const types = useQuery({
     queryKey: ["insights", "types", params],
     queryFn: ({ signal }) => loadInsights<TypeStats>(params, signal, "/api/insights/types"),
@@ -89,14 +98,21 @@ export function Insights({ params }: { params: Params }) {
   return (
     <>
       <nav aria-label="洞察视图" className="mb-4 flex flex-wrap gap-x-5 gap-y-2 border-b border-line">
-        {["总览", "关系", "历程", "类型"].map((name) => (
+        {["总览", "关系", "历程", "类型", "时间"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
             className="border-b-2 border-transparent px-2 pb-2 text-body font-medium text-secondary hover:text-primary aria-pressed:border-accent aria-pressed:text-accent-hover">
             {name}
           </button>
         ))}
       </nav>
-      {tab === "类型" ? (
+      {tab === "时间" ? (
+        time.isError ? (
+          <EmptyState title="无法加载时间统计" desc={time.error.message}
+            action={<Button onClick={() => time.refetch()}>重试</Button>} />
+        ) : time.data ? (
+          <TimeView key={JSON.stringify(params)} data={time.data} timezone={String(params.timezone)} />
+        ) : <div className="flex justify-center gap-2 py-16" role="status"><Spinner /> 正在统计消息时间…</div>
+      ) : tab === "类型" ? (
         types.isError ? (
           <EmptyState title="无法加载类型统计" desc={types.error.message}
             action={<Button onClick={() => types.refetch()}>重试</Button>} />
