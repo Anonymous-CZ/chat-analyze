@@ -52,6 +52,7 @@ func (s *Server) routes() {
 	route("/api/search", s.handleSearch, http.MethodGet)
 	route("/api/overview", s.handleOverview, http.MethodGet)
 	route("/api/insights", s.handleInsights, http.MethodGet)
+	route("/api/insights/footprint", s.handleInsights, http.MethodGet)
 	route("/api/insights/relationship", s.handleInsights, http.MethodGet)
 	route("/api/insights/journey", s.handleInsights, http.MethodGet)
 	route("/api/insights/types", s.handleInsights, http.MethodGet)

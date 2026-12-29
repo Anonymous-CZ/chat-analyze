@@ -38,6 +38,8 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	var result any
 	switch r.URL.Path {
+	case "/api/insights/footprint":
+		result, err = s.svc.Index().Footprint(r.Context(), o)
 	case "/api/insights/topics":
 		result, err = s.svc.Index().Topics(r.Context(), o)
 	case "/api/insights/topics/messages":
