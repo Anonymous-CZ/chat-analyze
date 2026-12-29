@@ -1,5 +1,7 @@
+import { AnalysisView } from "./analysis-view";
+import { SearchPalette } from "./search-palette";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, FileText, MapPin, Phone, Radio, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowLeft, FileText, MapPin, Phone, Radio, Sparkles, Search, MessagesSquare, ChartNoAxesCombined } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { api, mediaURL } from "../lib/api";
 import { dayKey, formatClock, formatDay, formatSize, sourceLabel } from "../lib/format";
@@ -9,17 +11,26 @@ import type { Attachment, Message } from "../lib/types";
 import { Badge, Button, EmptyState, Spinner } from "./ui";
 import { TranscodeButton } from "./transcode-button";
 
+const tabs = [
+  ["messages", "对话框", MessagesSquare],
+  ["search", "会话搜索", Search],
+  ["insights", "洞察", ChartNoAxesCombined],
+  ["ai", "分析", Sparkles],
+] as const;
+
 // MessageStream 是中栏：按日期分组、自己右对齐、对方左对齐。
 export function MessageStream() {
-  const { current, setCurrent, source, account, openAnalysis, anchorId, setAnchorId, setSearchOpen } = useApp();
+  const { current, setCurrent, source, account, tab, setTab, anchor, setAnchor, setSearchOpen } = useApp();
+  const anchorId = anchor?.id;
+  const sessionKey = JSON.stringify([current?.source, current?.account, current?.id]);
 
   const q = useQuery({
-    queryKey: ["messages", current?.source, current?.account, current?.id, source, account, anchorId],
+    queryKey: ["messages", current?.source, current?.account, current?.id, source, account, anchor],
     queryFn: ({ signal }) =>
       api.messages({
-        source: current?.source === "mix" ? undefined : current?.source || undefined,
-        account: current?.account || undefined,
-        session: current?.id ?? "",
+        source: anchor?.source || (current?.source === "mix" ? undefined : current?.source || undefined),
+        account: anchor?.account || current?.account || undefined,
+        session: anchor?.sessionId ?? current?.id ?? "",
         aroundId: anchorId || undefined,
         limit: anchorId ? 50 : 400,
       }, signal),
@@ -39,17 +50,17 @@ export function MessageStream() {
 
   // 跳转时先按来源、账号和会话 ID 定位，随后以服务端返回的会话替换占位信息。
   useEffect(() => {
-    if (anchorId && !current?.type && q.data?.session && current !== q.data.session) {
+    if (anchor && !anchor.local && !current?.type && q.data?.session && current !== q.data.session) {
       setCurrent(q.data.session);
-      setAnchorId(anchorId);
+      setAnchor(anchor);
     }
-  }, [anchorId, current, q.data?.session, setCurrent, setAnchorId]);
+  }, [anchor, current, q.data?.session, setCurrent, setAnchor]);
 
   useEffect(() => {
     if (!q.isSuccess) return;
     if (anchorId) targetRef.current?.scrollIntoView({ block: "center" });
     else bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [q.isSuccess, current?.source, current?.account, current?.id, anchorId]);
+  }, [q.isSuccess, current?.source, current?.account, current?.id, anchor]);
 
   if (!current) {
     return (
@@ -79,6 +90,32 @@ export function MessageStream() {
           <Badge tone="info">{current.memberCount ?? 0} 人</Badge>
         ) : null}
         {current.messages > 0 ? <span className="text-small text-tertiary">{current.messages} 条消息</span> : null}
+        <div role="tablist" aria-label="会话视图" className="flex max-w-full gap-1 overflow-x-auto">
+          {tabs.map(([key, label, Icon], index) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`tab-${key}`}
+              aria-controls="session-panel"
+              aria-selected={tab === key}
+              tabIndex={tab === key ? 0 : -1}
+              onClick={() => setTab(key)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                event.preventDefault();
+                const step = event.key === "ArrowRight" ? 1 : -1;
+                const next = tabs[(index + step + tabs.length) % tabs.length][0];
+                setTab(next);
+                document.getElementById(`tab-${next}`)?.focus();
+              }}
+              className="flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2 text-small text-secondary hover:text-primary aria-selected:border-accent aria-selected:font-medium aria-selected:text-accent-hover"
+            >
+              <Icon className="hidden h-3.5 w-3.5 lg:block" />
+              {label}
+            </button>
+          ))}
+        </div>
         {/* 融合视图没有唯一来源，无法定位归档账号，补转码只在单来源会话里出现。 */}
         {current.source !== "mix" ? (
           <span className="ml-auto">
@@ -89,69 +126,67 @@ export function MessageStream() {
             />
           </span>
         ) : null}
-        <button
-          type="button"
-          onClick={() => openAnalysis("session")}
-          className={
-            current.source === "mix"
-              ? "ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
-              : "inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
-          }
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          分析这个会话
-        </button>
       </div>
 
-      {anchorId ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line bg-accent/5 px-2 py-1 text-small text-secondary">
-          <Button variant="ghost" size="sm" onClick={() => setSearchOpen(true)}>
-            <ArrowLeft className="h-3.5 w-3.5" />返回检索结果
-          </Button>
-          <span className="max-w-[40%] truncate" title={current.account}>{current.account}</span>
-          <Button variant="ghost" size="sm" onClick={() => setAnchorId("")}>
-            <ArrowDown className="h-3.5 w-3.5" />回到最新消息
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="flex-1 overflow-y-auto px-5 py-4">
-        {q.isLoading ? (
-          <div className="flex h-24 items-center justify-center">
-            <Spinner />
-          </div>
-        ) : q.isError ? (
-          <EmptyState
-            title={anchorId ? "无法定位原文" : "加载消息失败"}
-            desc={q.error.message}
-            action={<Button size="sm" onClick={() => q.refetch()}>重试</Button>}
-          />
-        ) : anchorId && !q.data?.messages?.some((m) => m.id === anchorId) ? (
-          <EmptyState title="目标消息已删除或不在当前归档中" desc="请返回检索结果并重新检索。" />
-        ) : (q.data?.messages?.length ?? 0) === 0 ? (
-          <EmptyState title="这个会话没有消息" desc="可能只导出了文本，或该会话已被清空。" />
-        ) : (
-          groups.map((g) => (
-            <div key={g.day}>
-              {/* 只有标签本身有底色：整行铺背景会在消息之间切出一条横带，很突兀。 */}
-              <div className="sticky top-0 z-10 flex justify-center py-2">
-                <span className="rounded-full border border-line bg-panel/95 px-2.5 py-0.5 text-micro text-tertiary shadow-sm backdrop-blur">
-                  {formatDay(g.firstAt)}
-                </span>
-              </div>
-              {g.items.map((m, i) => (
-                <Bubble
-                  key={JSON.stringify([m.source, m.account, m.id])}
-                  targetRef={anchorId && m.id === anchorId ? targetRef : undefined}
-                  msg={m}
-                  prev={g.items[i - 1]}
-                  showSource={current.source === "mix"}
-                />
-              ))}
+      <div id="session-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="relative min-h-0 flex-1">
+        <div className={cn("flex h-full flex-col", tab !== "messages" && "invisible")} inert={tab !== "messages"}>
+          {anchorId ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line bg-accent/5 px-2 py-1 text-small text-secondary">
+              <Button variant="ghost" size="sm" onClick={() => anchor?.local ? setTab("search") : setSearchOpen(true)}>
+                <ArrowLeft className="h-3.5 w-3.5" />返回检索结果
+              </Button>
+              <span className="max-w-[40%] truncate" title={anchor?.account}>{anchor?.account}</span>
+              <Button variant="ghost" size="sm" onClick={() => setAnchor(null)}>
+                <ArrowDown className="h-3.5 w-3.5" />回到最新消息
+              </Button>
             </div>
-          ))
+          ) : null}
+
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            {q.isLoading ? (
+              <div className="flex h-24 items-center justify-center">
+                <Spinner />
+              </div>
+            ) : q.isError ? (
+              <EmptyState
+                title={anchorId ? "无法定位原文" : "加载消息失败"}
+                desc={q.error.message}
+                action={<Button size="sm" onClick={() => q.refetch()}>重试</Button>}
+              />
+            ) : anchorId && !q.data?.messages?.some((m) => m.id === anchorId) ? (
+              <EmptyState title="目标消息已删除或不在当前归档中" desc="请返回检索结果并重新检索。" />
+            ) : (q.data?.messages?.length ?? 0) === 0 ? (
+              <EmptyState title="这个会话没有消息" desc="可能只导出了文本，或该会话已被清空。" />
+            ) : (
+              groups.map((g) => (
+                <div key={g.day}>
+                  {/* 只有标签本身有底色：整行铺背景会在消息之间切出一条横带，很突兀。 */}
+                  <div className="sticky top-0 z-10 flex justify-center py-2">
+                    <span className="rounded-full border border-line bg-panel/95 px-2.5 py-0.5 text-micro text-tertiary shadow-sm backdrop-blur">
+                      {formatDay(g.firstAt)}
+                    </span>
+                  </div>
+                  {g.items.map((m, i) => (
+                    <Bubble
+                      key={JSON.stringify([m.source, m.account, m.id])}
+                      targetRef={anchorId && m.id === anchorId ? targetRef : undefined}
+                      msg={m}
+                      prev={g.items[i - 1]}
+                      showSource={current.source === "mix"}
+                    />
+                  ))}
+                </div>
+              ))
+            )}
+            <div ref={bottomRef} />
+          </div>
+        </div>
+        <div className="absolute inset-0" hidden={tab !== "search"}>
+          <SearchPalette key={sessionKey} inline />
+        </div>
+        {(tab === "insights" || tab === "ai") && (
+          <AnalysisView key={sessionKey} scope="session" ai={tab === "ai"} />
         )}
-        <div ref={bottomRef} />
       </div>
     </section>
   );

@@ -1,3 +1,4 @@
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
@@ -18,6 +19,9 @@ type KindFilter = "all" | "private" | "group";
 
 export function SessionList() {
   const { source, account, current, setCurrent, navigate } = useApp();
+  const [collapsed, setCollapsed] = useState(false);
+  const Toggle = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const toggleLabel = collapsed ? "展开会话列表" : "收起会话列表";
   const [keyword, setKeyword] = useState("");
   // 单聊 / 群聊过滤只影响左栏列表；来源、账号仍沿用顶栏的全局筛选。
   const [kind, setKind] = useState<KindFilter>("all");
@@ -48,13 +52,29 @@ export function SessionList() {
   }, [q.data, keyword, kind]);
 
   return (
-    <aside className="flex h-full w-[clamp(150px,30vw,320px)] shrink-0 flex-col border-r border-line bg-panel">
-      <div className="border-b border-line p-3">
+    <aside className={cn(
+      "relative flex h-full shrink-0 flex-col border-r border-line bg-panel",
+      collapsed ? "w-16" : "w-[clamp(150px,30vw,320px)]",
+    )}>
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        onClick={() => setCollapsed(!collapsed)}
+        className={cn(
+          "absolute grid h-8 w-8 place-items-center rounded-md text-secondary hover:bg-elevated hover:text-primary",
+          collapsed ? "left-1/2 top-2 -translate-x-1/2" : "right-2 top-3",
+        )}
+      >
+        <Toggle className="h-4 w-4" />
+      </button>
+      <div hidden={collapsed} className="border-b border-line p-3">
         <input
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           placeholder="过滤会话"
-          className="h-8 w-full rounded-md border border-line-strong bg-inset px-3 text-small text-primary placeholder:text-tertiary focus:border-accent focus:outline-none"
+          className="h-8 w-[calc(100%-2rem)] min-w-0 rounded-md border border-line-strong bg-inset px-3 text-small text-primary placeholder:text-tertiary focus:border-accent focus:outline-none"
         />
         <div className="mt-2 flex gap-1" role="group" aria-label="会话类型">
           {KIND_OPTIONS.map((o) => (
@@ -82,13 +102,13 @@ export function SessionList() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className={cn("flex-1 overflow-y-auto", collapsed && "mt-12")}>
         {q.isLoading ? (
           <div className="flex h-24 items-center justify-center">
             <Spinner />
           </div>
         ) : sessions.length === 0 ? (
-          keyword.trim() || kind !== "all" ? (
+          collapsed ? null : keyword.trim() || kind !== "all" ? (
             <EmptyState title="没有匹配的会话" desc="换个关键词，或切回「全部」看看。" />
           ) : (
             <EmptyState
@@ -101,6 +121,7 @@ export function SessionList() {
             {sessions.map((s) => (
               <SessionItem
                 key={`${s.source}:${s.account}:${s.id}`}
+                collapsed={collapsed}
                 session={s}
                 active={current?.id === s.id && current?.source === s.source && current?.account === s.account}
                 onClick={() => {
@@ -118,10 +139,12 @@ export function SessionList() {
 
 function SessionItem({
   session,
+  collapsed,
   active,
   onClick,
 }: {
   session: Session;
+  collapsed: boolean;
   active: boolean;
   onClick: () => void;
 }) {
@@ -139,8 +162,12 @@ function SessionItem({
       <button
         type="button"
         onClick={onClick}
+        title={collapsed ? title : undefined}
+        aria-label={collapsed ? title : undefined}
+        aria-current={active || undefined}
         className={cn(
-          "relative flex h-14 w-full items-center gap-3 px-4 text-left transition-colors duration-150 ease-calm",
+          "relative flex h-14 w-full items-center gap-3 text-left transition-colors duration-150 ease-calm",
+          collapsed ? "justify-center" : "px-4",
           active ? "bg-accent/10" : "hover:bg-elevated",
         )}
       >
@@ -148,7 +175,8 @@ function SessionItem({
 
         <span
           className={cn(
-            "hidden h-9 w-9 shrink-0 items-center justify-center rounded-full text-small font-medium md:flex",
+            "h-9 w-9 shrink-0 items-center justify-center rounded-full text-small font-medium",
+            collapsed ? "flex" : "hidden md:flex",
             session.type === "group"
               ? "bg-info/15 text-info"
               : "bg-elevated text-secondary",
@@ -157,7 +185,7 @@ function SessionItem({
           {(title[0] ?? "?").toUpperCase()}
         </span>
 
-        <span className="min-w-0 flex-1">
+        <span hidden={collapsed} className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
             <span className="truncate text-body font-medium text-primary">{title}</span>
             <span className="ml-auto shrink-0 text-micro text-tertiary tnum">

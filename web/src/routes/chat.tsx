@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { SessionList } from "../components/session-list";
+import { AnalysisView } from "../components/analysis-view";
 import { MessageStream } from "../components/message-stream";
 import { api } from "../lib/api";
 import { useApp } from "../lib/state";
 
-import { AnalysisView } from "../components/analysis-view";
 export function ChatRoute() {
   const { analysis, current, setCurrent, source, account } = useApp();
 

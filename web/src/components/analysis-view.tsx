@@ -1,6 +1,6 @@
 import { ArrowLeft, ChartNoAxesCombined, MessagesSquare } from "lucide-react";
 import { useState } from "react";
-import { analysisTarget, dateRange, type Period, type Scope } from "../lib/analysis";
+import { analysisTarget, dateRange, type Period } from "../lib/analysis";
 import { dayKey, sourceLabel } from "../lib/format";
 import { useApp } from "../lib/state";
 import { AiPanel } from "./ai-drawer";
@@ -17,9 +17,11 @@ const periods: [Period, string][] = [
   ["custom", "自定义"],
 ];
 
-export function AnalysisView({ scope }: { scope: Scope }) {
+export function AnalysisView(props: { scope: "all" } | { scope: "session"; ai: boolean }) {
   const { source, account, current, openAnalysis } = useApp();
-  const [ai, setAi] = useState(false);
+  const { scope } = props;
+  const [globalAi, setAi] = useState(false);
+  const ai = props.scope === "session" ? props.ai : globalAi;
   const [period, setPeriod] = useState<Period>("all");
   const [start, setStart] = useState(() => dayKey(new Date(Date.now() - 29 * 86400000).toISOString()));
   const [end, setEnd] = useState(() => dayKey(new Date().toISOString()));
@@ -27,48 +29,41 @@ export function AnalysisView({ scope }: { scope: Scope }) {
   const range = dateRange(period, start, end);
   const params = target &&
     range && { ...target, ...range, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
-  const label =
-    scope === "session" && current
-      ? [
-          current.remark || current.name || current.id,
-          current.sources?.map((s) => sourceLabel(s)).join(" + ") || sourceLabel(current.source),
-          current.account,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : `${source ? sourceLabel(source) : "全部平台"} · ${account || "全部账号"} · 全部会话`;
+  const label = `${source ? sourceLabel(source) : "全部平台"} · ${account || "全部账号"} · 全部会话`;
 
   return (
     <section className="absolute inset-0 flex flex-col bg-base" aria-label="聊天分析">
-      <header className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-4 py-2">
-        <Button size="sm" variant="secondary" onClick={() => openAnalysis(null)}>
-          <ArrowLeft className="h-3.5 w-3.5" />
-          返回聊天
-        </Button>
-        <h2 className="min-w-0 truncate text-small font-semibold text-primary" title={label}>
-          {label}
-        </h2>
-        <div className="ml-auto flex gap-1">
-          <Button
-            size="sm"
-            variant={!ai ? "primary" : "secondary"}
-            aria-pressed={!ai}
-            onClick={() => setAi(false)}
-          >
-            <ChartNoAxesCombined className="h-4 w-4" />
-            洞察
+      {scope === "all" && (
+        <header className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-4 py-2">
+          <Button size="sm" variant="secondary" onClick={() => openAnalysis(null)}>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            返回聊天
           </Button>
-          <Button
-            size="sm"
-            variant={ai ? "primary" : "secondary"}
-            aria-pressed={ai}
-            onClick={() => setAi(true)}
-          >
-            <MessagesSquare className="h-4 w-4" />
-            AI 分析
-          </Button>
-        </div>
-      </header>
+          <h2 className="min-w-0 truncate text-small font-semibold text-primary" title={label}>
+            {label}
+          </h2>
+          <div className="ml-auto flex gap-1">
+            <Button
+              size="sm"
+              variant={!ai ? "primary" : "secondary"}
+              aria-pressed={!ai}
+              onClick={() => setAi(false)}
+            >
+              <ChartNoAxesCombined className="h-4 w-4" />
+              洞察
+            </Button>
+            <Button
+              size="sm"
+              variant={ai ? "primary" : "secondary"}
+              aria-pressed={ai}
+              onClick={() => setAi(true)}
+            >
+              <MessagesSquare className="h-4 w-4" />
+              AI 分析
+            </Button>
+          </div>
+        </header>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-6xl px-3 pb-8 sm:px-6">
           <div className="flex flex-wrap items-center justify-end gap-1 py-3 text-small text-secondary">

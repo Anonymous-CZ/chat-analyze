@@ -37,9 +37,13 @@ const Snippet = memo(function Snippet({ message: m, query }: { message: Message;
 });
 
 // 挂载在页面外层，查看原文后仍能回到之前的筛选、分页和选中项。
-export function SearchPalette() {
-  const { searchOpen, setSearchOpen, source, account, clearScope, setCurrent, setAnchorId, navigate } =
-    useApp();
+export function SearchPalette({ inline = false }: { inline?: boolean }) {
+  const { searchOpen: modalOpen, setSearchOpen, source: platform, account: archive,
+    clearScope, setCurrent, setAnchor, navigate, current, tab, setTab } = useApp();
+  const session = inline ? current : null;
+  const searchOpen = inline ? tab === "search" && !!session : modalOpen;
+  const source = session ? (session.source === "mix" ? "" : session.source) : platform;
+  const account = session ? session.account : archive;
   const [text, setText] = useState("");
   const [debounced, setDebounced] = useState("");
   const [kind, setKind] = useState("");
@@ -61,13 +65,14 @@ export function SearchPalette() {
 
   const q = useInfiniteQuery({
     // 离开或继续输入时立刻解除对旧请求的订阅，React Query 会取消 fetch。
-    queryKey: ["search", ready ? query : "", source, account, kind, from, to],
+    queryKey: ["search", ready ? query : "", source, account, session?.id, kind, from, to],
     enabled: ready,
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.search(
         {
           ...filterParams(source, account),
+          session: session?.id,
           q: query,
           kind: kind || undefined,
           from: from ? new Date(`${from}T00:00:00`).getTime() : undefined,
@@ -91,7 +96,7 @@ export function SearchPalette() {
   useEffect(() => {
     pointerSelection.current = false;
     setActive(0);
-  }, [query, source, account, kind, from, to]);
+  }, [query, source, account, session?.id, kind, from, to]);
   const activeHit = hits[active];
   useEffect(() => {
     if (!searchOpen || !activeHit) return;
@@ -106,7 +111,7 @@ export function SearchPalette() {
 
   const jump = ({ message, sessionName }: Hit) => {
     // 使用命中的真实会话键。原文接口会补齐会话类型、备注和消息总数。
-    setCurrent({
+    if (!inline) setCurrent({
       id: message.sessionId,
       source: message.source,
       account: message.account,
@@ -115,10 +120,185 @@ export function SearchPalette() {
       messages: 0,
       lastAt: message.sentAt,
     });
-    setAnchorId(message.id);
+    const { id, source, account, sessionId } = message;
+    setAnchor({ id, source, account, sessionId, local: inline });
+    setTab("messages");
+    if (inline) return;
     navigate("chat");
     setSearchOpen(false);
   };
+
+  const content = (
+    <div className={inline
+      ? "flex h-full flex-col overflow-hidden bg-base"
+      : "flex max-h-[80vh] flex-col overflow-hidden rounded-xl border border-line"}>
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+        <Search className="h-4 w-4 text-tertiary" />
+        <input
+          autoFocus
+          type="search"
+          aria-label={inline ? "搜索当前会话" : "检索聊天内容"}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) {
+              e.stopPropagation();
+              return;
+            }
+            pointerSelection.current = false;
+            if (!inline && e.key === "Escape") e.preventDefault();
+            if (!hits.length) return;
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              if (active === hits.length - 1 && q.hasNextPage) {
+                if (!q.isFetching) void q.fetchNextPage();
+              } else setActive((i) => Math.min(i + 1, hits.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((i) => Math.max(i - 1, 0));
+            } else if (e.key === "Enter" && hits[active]) jump(hits[active]);
+          }}
+          placeholder="检索聊天正文、语音转写和引用"
+          className="h-full min-w-0 flex-1 border-0 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none"
+        />
+        {q.isFetching ? <Spinner /> : null}
+        {!inline && <button
+          type="button"
+          aria-label="关闭检索"
+          onClick={() => setSearchOpen(false)}
+          className="rounded-sm bg-panel px-1.5 py-0.5 text-micro text-tertiary"
+        >
+          Esc
+        </button>}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2 text-micro text-tertiary">
+        <div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+          <span className="truncate">
+            {session ? "当前会话" : source ? sourceLabel(source) : "全部平台"} · {account || "全部账号"}
+          </span>
+          {!inline && (source || account) ? (
+            <button type="button" className="shrink-0 text-accent-hover" onClick={clearScope}>
+              切回全部
+            </button>
+          ) : null}
+        </div>
+        <Select
+          className="h-7 w-auto max-w-32 px-1 text-small"
+          aria-label="消息类型"
+          value={kind}
+          onChange={(e) => setKind(e.target.value)}
+        >
+          <option value="">全部类型</option>
+          {meta.data?.kinds?.map((k) => (
+            <option key={k.kind} value={k.kind}>
+              {k.label}
+            </option>
+          ))}
+        </Select>
+        <div className="flex min-w-0 items-center gap-1">
+          <Input
+            type="date"
+            className="h-7 min-w-0 max-w-36 px-1 text-small"
+            aria-label="开始日期"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+          至
+          <Input
+            type="date"
+            className="h-7 min-w-0 max-w-36 px-1 text-small"
+            aria-label="结束日期"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+          />
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {invalid || !query || (!hits.length && !q.isError) ? (
+          <div className="px-4 py-8 text-center text-small text-tertiary" role="status">
+            {invalid
+              ? "开始日期不能晚于结束日期"
+              : !query
+                ? (inline ? "输入关键词，搜索当前会话" : "输入关键词，搜索范围内的所有会话")
+                : q.isSuccess
+                  ? "没有命中，试试其他关键词或筛选条件"
+                  : "正在检索…"}
+          </div>
+        ) : (
+          <ul>
+            {hits.map((hit, i) => {
+              const m = hit.message;
+              return (
+                <li key={JSON.stringify([m.source, m.account, m.id])}>
+                  <button
+                    ref={i === active ? selected : null}
+                    type="button"
+                    onMouseMove={() => {
+                      if (i === active) return;
+                      pointerSelection.current = true;
+                      setActive(i);
+                    }}
+                    onClick={() => {
+                      setActive(i);
+                      jump(hit);
+                    }}
+                    className={cn(
+                      "relative flex w-full flex-col gap-1 px-4 py-2.5 text-left transition-colors",
+                      i === active ? "bg-accent/10" : "hover:bg-panel",
+                    )}
+                  >
+                    {i === active ? <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
+                    <span className="flex w-full items-center gap-2 text-micro text-tertiary">
+                      <span className="shrink-0 text-accent-hover">{sourceLabel(m.source)}</span>
+                      <span className="max-w-[30%] truncate" title={m.account}>
+                        {m.account}
+                      </span>
+                      <span className="truncate font-medium text-primary">
+                        {hit.sessionName || m.sessionId}
+                      </span>
+                      <span className="ml-auto shrink-0 tnum">{formatDateTime(m.sentAt)}</span>
+                    </span>
+                    <span className="line-clamp-2 break-all text-small text-secondary">
+                      <span className="text-tertiary">
+                        {m.isSelf ? "我" : m.senderName || m.senderId || "未知发送者"}：
+                      </span>
+                      <Snippet message={m} query={query} />
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {q.isError ? (
+          <div role="alert" className="p-3 text-center text-small text-danger">
+            {q.error.message}{" "}
+            <Button size="sm" onClick={() => (q.isFetchNextPageError ? q.fetchNextPage() : q.refetch())}>
+              重试
+            </Button>
+          </div>
+        ) : q.hasNextPage ? (
+          <Button
+            variant="ghost"
+            className="w-full"
+            disabled={q.isFetching}
+            onClick={() => q.fetchNextPage()}
+          >
+            {q.isFetchingNextPage ? "加载中…" : "加载更多"}
+          </Button>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-4 border-t border-line px-4 py-2 text-micro text-tertiary">
+        <span>↑↓ 选择</span>
+        <span>Enter 定位原文</span>
+        {!inline && <span>Esc 关闭</span>}
+        <span className="ml-auto" aria-live="polite">
+          {hits.length ? `已加载 ${hits.length} 条` : ""}
+        </span>
+      </div>
+    </div>
+  );
+  if (inline) return content;
 
   return (
     <dialog
@@ -130,172 +310,7 @@ export function SearchPalette() {
       }}
       className="mx-auto mt-[10vh] w-[min(720px,94vw)] overflow-hidden rounded-xl bg-elevated p-0 shadow-overlay backdrop:bg-black/50"
     >
-      <div className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl border border-line">
-        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
-          <Search className="h-4 w-4 text-tertiary" />
-          <input
-            autoFocus
-            type="search"
-            aria-label="检索聊天内容"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) {
-                e.stopPropagation();
-                return;
-              }
-              pointerSelection.current = false;
-              if (e.key === "Escape") e.preventDefault();
-              if (!hits.length) return;
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                if (active === hits.length - 1 && q.hasNextPage) {
-                  if (!q.isFetching) void q.fetchNextPage();
-                } else setActive((i) => Math.min(i + 1, hits.length - 1));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setActive((i) => Math.max(i - 1, 0));
-              } else if (e.key === "Enter" && hits[active]) jump(hits[active]);
-            }}
-            placeholder="检索聊天正文、语音转写和引用"
-            className="h-full min-w-0 flex-1 border-0 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none"
-          />
-          {q.isFetching ? <Spinner /> : null}
-          <button
-            type="button"
-            aria-label="关闭检索"
-            onClick={() => setSearchOpen(false)}
-            className="rounded-sm bg-panel px-1.5 py-0.5 text-micro text-tertiary"
-          >
-            Esc
-          </button>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2 text-micro text-tertiary">
-          <div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
-            <span className="truncate">
-              {source ? sourceLabel(source) : "全部平台"} · {account || "全部账号"}
-            </span>
-            {source || account ? (
-              <button type="button" className="shrink-0 text-accent-hover" onClick={clearScope}>
-                切回全部
-              </button>
-            ) : null}
-          </div>
-          <Select
-            className="h-7 w-auto max-w-32 px-1 text-small"
-            aria-label="消息类型"
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-          >
-            <option value="">全部类型</option>
-            {meta.data?.kinds?.map((k) => (
-              <option key={k.kind} value={k.kind}>
-                {k.label}
-              </option>
-            ))}
-          </Select>
-          <div className="flex min-w-0 items-center gap-1">
-            <Input
-              type="date"
-              className="h-7 min-w-0 max-w-36 px-1 text-small"
-              aria-label="开始日期"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
-            至
-            <Input
-              type="date"
-              className="h-7 min-w-0 max-w-36 px-1 text-small"
-              aria-label="结束日期"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {invalid || !query || (!hits.length && !q.isError) ? (
-            <div className="px-4 py-8 text-center text-small text-tertiary" role="status">
-              {invalid
-                ? "开始日期不能晚于结束日期"
-                : !query
-                  ? "输入关键词，搜索范围内的所有会话"
-                  : q.isSuccess
-                    ? "没有命中，试试其他关键词或筛选条件"
-                    : "正在检索…"}
-            </div>
-          ) : (
-            <ul>
-              {hits.map((hit, i) => {
-                const m = hit.message;
-                return (
-                  <li key={JSON.stringify([m.source, m.account, m.id])}>
-                    <button
-                      ref={i === active ? selected : null}
-                      type="button"
-                      onMouseMove={() => {
-                        if (i === active) return;
-                        pointerSelection.current = true;
-                        setActive(i);
-                      }}
-                      onClick={() => {
-                        setActive(i);
-                        jump(hit);
-                      }}
-                      className={cn(
-                        "relative flex w-full flex-col gap-1 px-4 py-2.5 text-left transition-colors",
-                        i === active ? "bg-accent/10" : "hover:bg-panel",
-                      )}
-                    >
-                      {i === active ? <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
-                      <span className="flex w-full items-center gap-2 text-micro text-tertiary">
-                        <span className="shrink-0 text-accent-hover">{sourceLabel(m.source)}</span>
-                        <span className="max-w-[30%] truncate" title={m.account}>
-                          {m.account}
-                        </span>
-                        <span className="truncate font-medium text-primary">
-                          {hit.sessionName || m.sessionId}
-                        </span>
-                        <span className="ml-auto shrink-0 tnum">{formatDateTime(m.sentAt)}</span>
-                      </span>
-                      <span className="line-clamp-2 break-all text-small text-secondary">
-                        <span className="text-tertiary">
-                          {m.isSelf ? "我" : m.senderName || m.senderId || "未知发送者"}：
-                        </span>
-                        <Snippet message={m} query={query} />
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {q.isError ? (
-            <div role="alert" className="p-3 text-center text-small text-danger">
-              {q.error.message}{" "}
-              <Button size="sm" onClick={() => (q.isFetchNextPageError ? q.fetchNextPage() : q.refetch())}>
-                重试
-              </Button>
-            </div>
-          ) : q.hasNextPage ? (
-            <Button
-              variant="ghost"
-              className="w-full"
-              disabled={q.isFetching}
-              onClick={() => q.fetchNextPage()}
-            >
-              {q.isFetchingNextPage ? "加载中…" : "加载更多"}
-            </Button>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-4 border-t border-line px-4 py-2 text-micro text-tertiary">
-          <span>↑↓ 选择</span>
-          <span>Enter 定位原文</span>
-          <span>Esc 关闭</span>
-          <span className="ml-auto" aria-live="polite">
-            {hits.length ? `已加载 ${hits.length} 条` : ""}
-          </span>
-        </div>
-      </div>
+      {content}
     </dialog>
   );
 }

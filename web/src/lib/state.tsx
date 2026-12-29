@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Scope } from "./analysis";
-import type { Session } from "./types";
+import type { Message, Session } from "./types";
 
 // 路由用 hash，不需要 router 库：
 // 本项目只有三个顶层视图，且要能被 file:// 与任意静态托管直接打开。
@@ -20,7 +19,12 @@ function parseHash(): Route {
   return { name: "overview" };
 }
 
+type ChatTab = "messages" | "search" | "insights" | "ai";
+type Anchor = Pick<Message, "id" | "source" | "account" | "sessionId"> & { local: boolean };
+
 interface AppState {
+  tab: ChatTab;
+  setTab: (tab: ChatTab) => void;
   route: Route;
   navigate: (name: RouteName) => void;
 
@@ -33,10 +37,10 @@ interface AppState {
   current: Session | null;
   setCurrent: (s: Session | null) => void;
 
-  analysis: Scope | null;
-  openAnalysis: (scope: Scope | null) => void;
-  anchorId: string;
-  setAnchorId: (id: string) => void;
+  analysis: "all" | null;
+  openAnalysis: (scope: "all" | null) => void;
+  anchor: Anchor | null;
+  setAnchor: (anchor: Anchor | null) => void;
   clearScope: () => void;
 
   searchOpen: boolean;
@@ -50,12 +54,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [source, setSource] = useState("");
   const [account, setAccount] = useState("");
   const [current, updateCurrent] = useState<Session | null>(null);
-  const [analysis, openAnalysis] = useState<Scope | null>(null);
-  const [anchorId, setAnchorId] = useState("");
+  const [analysis, openAnalysis] = useState<"all" | null>(null);
+  const [tab, setTab] = useState<ChatTab>("messages");
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
   const setCurrent = useCallback((session: Session | null) => {
-    setAnchorId("");
+    setAnchor(null);
     updateCurrent(session);
-    openAnalysis((prev) => (prev === "session" ? null : prev));
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -124,8 +128,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setCurrent,
       analysis,
       openAnalysis,
-      anchorId,
-      setAnchorId,
+      tab,
+      anchor,
+      setTab,
+      setAnchor,
       clearScope,
       searchOpen,
       setSearchOpen,
@@ -140,7 +146,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       current,
       setCurrent,
       analysis,
-      anchorId,
+      tab,
+      anchor,
       clearScope,
       searchOpen,
     ],
