@@ -9,6 +9,7 @@ import (
 
 type TopicMember struct {
 	MemberIdentity
+	LanguageCounts
 	Messages int `json:"messages"`
 }
 
@@ -61,6 +62,7 @@ func (x *Index) Topics(ctx context.Context, o InsightsOptions) (Topics, error) {
 					}
 					m := &out.Members[index]
 					m.Messages++
+					m.addText(body)
 					if id.Name != "" && (m.Name == "" || id.Name < m.Name) {
 						m.Name = id.Name
 					}
@@ -84,6 +86,9 @@ func (x *Index) Topics(ctx context.Context, o InsightsOptions) (Topics, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return Topics{}, err
+	}
+	for i := range out.Members {
+		out.Members[i].finish()
 	}
 	sort.Slice(out.Terms, func(i, j int) bool {
 		a, b := out.Terms[i], out.Terms[j]
