@@ -37,9 +37,12 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var result any
-	if r.URL.Path == "/api/insights/relationship" {
+	switch r.URL.Path {
+	case "/api/insights/journey":
+		result, err = s.svc.Index().Journey(r.Context(), o)
+	case "/api/insights/relationship":
 		result, err = s.svc.Index().Relationship(r.Context(), o)
-	} else {
+	default:
 		result, err = s.svc.Index().Insights(r.Context(), o)
 	}
 	if errors.Is(err, index.ErrInvalidInsights) {

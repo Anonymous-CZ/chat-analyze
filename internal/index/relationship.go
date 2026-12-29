@@ -9,6 +9,12 @@ import (
 	"github.com/chenz/chat-analyze/internal/model"
 )
 
+const (
+	conversationGap      = 30 * time.Minute
+	silenceGap           = 24 * time.Hour
+	conversationMessages = "m.kind not in ('system','recall','call','other','')"
+)
+
 type Interaction struct {
 	Messages    int         `json:"messages"`
 	Starts      int         `json:"starts"`
@@ -78,7 +84,7 @@ func (x *Index) Relationship(ctx context.Context, o InsightsOptions) (Relationsh
 	}
 
 	rows, err := tx.QueryContext(ctx, `select m.sent_at,coalesce(m.sender_id,''),coalesce(m.is_self,0)
- from msg m where `+where+` and m.kind not in ('system','recall','call','other','')
+ from msg m where `+where+` and `+conversationMessages+`
  order by m.sent_at,m.seq,m.id`, args...)
 	if err != nil {
 		return Relationship{}, err
@@ -116,10 +122,10 @@ func (x *Index) Relationship(ctx context.Context, o InsightsOptions) (Relationsh
 		switch {
 		case prev == nil:
 			current.Starts++
-		case gap > 30*time.Minute:
+		case gap > conversationGap:
 			prev.Ends++
 			current.Starts++
-			if gap > 24*time.Hour {
+			if gap > silenceGap {
 				current.Returns++
 			}
 		case self != lastSelf:
