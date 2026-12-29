@@ -98,9 +98,9 @@ export function Insights({ params }: { params: Params }) {
     .map(([source, messages]) => ({ name: sourceLabel(source), messages }));
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-4">
-      <Summary key={JSON.stringify(params)} data={data} />
-      <DailyTrend key={JSON.stringify(params)} data={data} params={params} kinds={kinds} />
+    <div key={JSON.stringify(params)} className="grid min-w-0 grid-cols-1 gap-4">
+      <Summary data={data} />
+      <DailyTrend data={data} params={params} kinds={kinds} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] gap-4">
         <Breakdown title="消息类型分布" rows={kinds} total={data.messages} />
         <HourChart hours={data.hours} />
