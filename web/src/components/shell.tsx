@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  FileInput,
   LayoutDashboard,
   MessagesSquare,
   Monitor,
@@ -9,7 +10,6 @@ import {
   Smile,
   Sparkles,
   Sun,
-  Upload,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { api } from "../lib/api";
@@ -18,14 +18,16 @@ import { useTheme, type ThemePref } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { Button } from "./ui";
 
-// 顶栏：左侧是「我在哪」（主导航），右侧是「能做什么」（操作）。
-// 之前把导航做成最右边的小图标，权重与操作按钮混在一起，用户找不到入口。
-
-const NAV: Array<{ name: RouteName; label: string; icon: ReactNode }> = [
+const NAV: Array<{ name: RouteName; label: string; icon: ReactNode; title?: string }> = [
   { name: "overview", label: "概览", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
   { name: "chat", label: "会话", icon: <MessagesSquare className="h-3.5 w-3.5" /> },
   { name: "stickers", label: "表情", icon: <Smile className="h-3.5 w-3.5" /> },
-  { name: "settings", label: "设置", icon: <Settings className="h-3.5 w-3.5" /> },
+  {
+    name: "export",
+    label: "导入聊天分析",
+    icon: <FileInput className="h-4 w-4" aria-hidden="true" />,
+    title: "将本机聊天记录导入当前归档进行分析，或导出独立快照",
+  },
 ];
 
 export function TopBar() {
@@ -35,7 +37,8 @@ export function TopBar() {
       <button
         type="button"
         onClick={() => navigate("overview")}
-        className="flex shrink-0 items-center gap-2 rounded-md pr-2 text-subhead font-semibold text-primary transition-colors hover:text-accent-hover"
+        aria-label="chat-analyze 概览"
+        className="flex shrink-0 items-center gap-2 rounded-md text-subhead font-semibold text-primary transition-colors hover:text-accent-hover sm:pr-2"
       >
         <span className="flex h-6 w-6 items-center justify-center rounded-sm bg-accent text-micro font-bold text-inverse">
           ca
@@ -51,14 +54,24 @@ export function TopBar() {
             onClick={() => navigate(item.name)}
             icon={item.icon}
             label={item.label}
+            title={item.title}
           />
         ))}
       </nav>
 
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <Button variant="secondary" size="sm" onClick={() => navigate("export")} title="导出聊天记录">
-          <Upload className="h-3.5 w-3.5" />
-          导出
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => navigate("settings")}
+          title="设置"
+          aria-label="设置"
+          aria-current={route.name === "settings" ? "page" : undefined}
+          className="px-1.5 min-[480px]:px-3 aria-[current=page]:border-accent aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent-hover"
+        >
+          <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden min-[480px]:inline">设置</span>
         </Button>
 
         <ThemeButton />
@@ -140,19 +153,22 @@ function NavTab({
   onClick,
   icon,
   label,
+  title,
 }: {
   active: boolean;
   onClick: () => void;
   icon: ReactNode;
   label: string;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={title ?? label}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex h-topbar shrink-0 items-center gap-1.5 px-1 sm:px-3 text-small transition-colors duration-150 ease-calm",
+        "relative flex h-full shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-1 text-small transition-colors duration-150 ease-calm focus-visible:-outline-offset-2 min-[480px]:flex-row min-[480px]:gap-1.5 sm:px-3",
         active ? "text-primary" : "text-secondary hover:text-primary",
       )}
     >
