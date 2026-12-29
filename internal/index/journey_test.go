@@ -73,4 +73,11 @@ func TestJourney(t *testing.T) {
 	if j := read(); j.Messages != 1 || j.First.Sender != "戊" {
 		t.Fatal(j)
 	}
+	if _, err := x.db.Exec(`update msg set sender_id=session_id,sender_name='同名' where account='a' and id='1'`); err != nil {
+		t.Fatal(err)
+	}
+	o.Account = "a"
+	if j := read(); j.First.Sender != "未知群成员" {
+		t.Fatal("群名不应当作成员", j.First)
+	}
 }

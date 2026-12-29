@@ -125,6 +125,8 @@ func (msg *JourneyMessage) load(ctx context.Context, tx *sql.Tx, id int64) error
 	var kind model.Kind
 	err := tx.QueryRowContext(ctx, `select m.sent_at,m.source,coalesce(nullif(s.remark,''),nullif(s.name,''),m.session_id),
  case when m.is_self or (m.source='wechat' and m.sender_id=m.account) then '我'
+ when s.type='group' and (m.sender_id=m.session_id or m.sender_name=s.name or m.sender_name=s.remark)
+ then coalesce(nullif(nullif(m.sender_id,m.session_id),''),'未知群成员')
  else coalesce(nullif(m.sender_name,''),nullif(m.sender_id,''),'未知发送者') end,
  m.kind,substr(coalesce(m.text,''),1,121)
  from msg m left join session s using(source,account,session_id) where m.docid=?`, id).
