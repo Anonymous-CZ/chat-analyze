@@ -38,6 +38,17 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	var result any
 	switch r.URL.Path {
+	case "/api/insights/topics":
+		result, err = s.svc.Index().Topics(r.Context(), o)
+	case "/api/insights/topics/messages":
+		var member *index.MemberIdentity
+		if q.Has("memberSource") {
+			member = &index.MemberIdentity{
+				Source: q.Get("memberSource"), Account: q.Get("memberAccount"),
+				Sender: q.Get("sender"), Self: q.Get("self") == "1",
+			}
+		}
+		result, err = s.svc.Index().TopicHits(r.Context(), o, q.Get("word"), member)
 	case "/api/insights/time":
 		result, err = s.svc.Index().TimeStats(r.Context(), o)
 	case "/api/insights/types":
