@@ -8,6 +8,8 @@ import { chartTooltip, chartTokens, EChart, type ChartOption } from "./echart";
 import { calendarYear } from "./insights-calendar";
 import { Relationship } from "./relationship";
 import { Journey } from "./journey";
+import { TypesView } from "./types-view";
+import type { TypeStats } from "../lib/type-stats";
 import type { JourneyData } from "../lib/journey";
 import { Button, EmptyState, Panel, Select, Spinner } from "./ui";
 
@@ -63,6 +65,13 @@ function share(count: number, total: number) {
 export function Insights({ params }: { params: Params }) {
   const [tab, setTab] = useState("总览");
   const relation = tab === "关系";
+  const types = useQuery({
+    queryKey: ["insights", "types", params],
+    queryFn: ({ signal }) => loadInsights<TypeStats>(params, signal, "/api/insights/types"),
+    enabled: tab === "类型",
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const journey = useQuery({
     queryKey: ["journey", params],
     queryFn: ({ signal }) => loadInsights<JourneyData>(params, signal, "/api/insights/journey"),
@@ -79,15 +88,22 @@ export function Insights({ params }: { params: Params }) {
   });
   return (
     <>
-      <nav aria-label="洞察视图" className="mb-4 flex gap-5 border-b border-line">
-        {["总览", "关系", "历程"].map((name) => (
+      <nav aria-label="洞察视图" className="mb-4 flex flex-wrap gap-x-5 gap-y-2 border-b border-line">
+        {["总览", "关系", "历程", "类型"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
             className="border-b-2 border-transparent px-2 pb-2 text-body font-medium text-secondary hover:text-primary aria-pressed:border-accent aria-pressed:text-accent-hover">
             {name}
           </button>
         ))}
       </nav>
-      {tab === "历程" ? (
+      {tab === "类型" ? (
+        types.isError ? (
+          <EmptyState title="无法加载类型统计" desc={types.error.message}
+            action={<Button onClick={() => types.refetch()}>重试</Button>} />
+        ) : types.data ? (
+          <TypesView key={JSON.stringify(params)} data={types.data} />
+        ) : <div className="flex justify-center gap-2 py-16" role="status"><Spinner /> 正在统计消息类型…</div>
+      ) : tab === "历程" ? (
         journey.isError ? (
           <EmptyState title="无法加载历程" desc={journey.error.message}
             action={<Button onClick={() => journey.refetch()}>重试</Button>} />
