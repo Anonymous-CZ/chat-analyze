@@ -80,6 +80,7 @@ export interface SessionQuery {
 export const api = {
   meta: () => getJSON<Meta>("/api/meta"),
 
+  personas: () => getJSON<import("./persona").Card[]>("/api/personas"),
   accounts: () => getJSON<{ accounts: AccountRef[] }>("/api/accounts"),
 
   sessions: (q: SessionQuery = {}) =>

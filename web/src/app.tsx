@@ -7,6 +7,7 @@ import { useApp } from "./lib/state";
 import { ChatRoute } from "./routes/chat";
 import { ExportRoute } from "./routes/export";
 import { FootprintRoute } from "./routes/footprint";
+import { PersonasRoute } from "./routes/personas";
 import { OverviewRoute } from "./routes/overview";
 import { SettingsRoute } from "./routes/settings";
 import { StickersRoute } from "./routes/stickers";
@@ -31,6 +32,7 @@ export function App() {
       {route.name === "overview" ? <OverviewRoute /> : null}
       {route.name === "chat" ? <ChatRoute /> : null}
       {route.name === "footprint" ? <FootprintRoute /> : null}
+      {route.name === "personas" ? <PersonasRoute /> : null}
       {route.name === "stickers" ? <StickersRoute /> : null}
       {route.name === "settings" ? <SettingsRoute /> : null}
       {route.name === "export" ? <ExportRoute /> : null}

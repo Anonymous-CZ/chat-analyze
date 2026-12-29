@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   FileInput,
   Footprints,
+  History,
   LayoutDashboard,
   MessagesSquare,
   Monitor,
@@ -23,6 +24,7 @@ const NAV: Array<{ name: RouteName; label: string; icon: ReactNode; title?: stri
   { name: "overview", label: "概览", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
   { name: "chat", label: "会话", icon: <MessagesSquare className="h-3.5 w-3.5" /> },
   { name: "footprint", label: "足迹", icon: <Footprints className="h-4 w-4" aria-hidden="true" /> },
+  { name: "personas", label: "历史的我", icon: <History className="h-4 w-4" aria-hidden="true" /> },
   { name: "stickers", label: "表情", icon: <Smile className="h-3.5 w-3.5" /> },
   {
     name: "export",

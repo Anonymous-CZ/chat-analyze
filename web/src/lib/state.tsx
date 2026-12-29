@@ -3,7 +3,7 @@ import type { Message, Session } from "./types";
 
 // 路由用 hash，不需要 router 库：
 
-export type RouteName = "overview" | "chat" | "stickers" | "footprint" | "settings" | "export";
+export type RouteName = "overview" | "chat" | "stickers" | "footprint" | "personas" | "settings" | "export";
 
 export interface Route {
   name: RouteName;
@@ -15,6 +15,7 @@ function parseHash(): Route {
   if (h.startsWith("chat")) return { name: "chat" };
   if (h.startsWith("stickers")) return { name: "stickers" };
   if (h === "footprint") return { name: "footprint" };
+  if (h === "personas") return { name: "personas" };
   if (h.startsWith("export")) return { name: "export" };
   return { name: "overview" };
 }
