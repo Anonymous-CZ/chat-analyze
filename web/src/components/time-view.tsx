@@ -142,28 +142,32 @@ function WeekGrid({ slots, week }: { slots: TimeCounts["slots"]; week: (number |
           {label(hover ?? selected ?? values.indexOf(max))}
         </span>
       </div>
-      <div className="overflow-x-auto pb-1">
-        <div className="grid min-w-[710px] grid-cols-[3rem_repeat(24,minmax(0,1fr))] items-center gap-1 p-1 text-center text-small tnum">
-          <span />
-          {hours.map((h) => <span key={h} className="text-secondary">{h.slice(0, 2)}</span>)}
-          {weekdays.map((day, d) => (
-            <div key={day} className="contents">
-              <span className="sticky left-0 z-10 rounded bg-panel py-1 font-medium">{day}</span>
-              {hours.map((hour, h) => {
-                const i = d * 24 + h;
-                const n = values[i];
-                if (n === null) return <span key={hour} className="text-tertiary">—</span>;
-                return (
-                  <button key={hour} type="button" aria-label={label(i)} aria-pressed={selected === i}
-                    onClick={() => setSelected(i)} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
-                    onFocus={() => setHover(i)} onBlur={() => setHover(null)}
-                    className="h-8 rounded bg-line hover:ring-1 hover:ring-accent aria-pressed:ring-2 aria-pressed:ring-accent aria-pressed:ring-offset-1 aria-pressed:ring-offset-panel"
-                    style={n ? { backgroundColor: "rgb(var(--accent) / " + (0.2 + 0.8 * Math.sqrt(n / max)) + ")" } : undefined}
-                  />
-                );
-              })}
-            </div>
-          ))}
+      <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-start text-center text-small tnum">
+        <div className="grid grid-rows-[1.5rem_repeat(7,2rem)] items-center gap-1 py-1 font-medium">
+          <span aria-hidden="true" />
+          {weekdays.map((day) => <span key={day}>{day}</span>)}
+        </div>
+        <div className="overflow-x-auto pb-1">
+          <div className="grid min-w-[660px] grid-cols-[repeat(24,minmax(0,1fr))] grid-rows-[1.5rem_repeat(7,2rem)] items-center gap-1 p-1">
+            {hours.map((h) => <span key={h} className="text-secondary">{h.slice(0, 2)}</span>)}
+            {weekdays.map((day, d) => (
+              <div key={day} className="contents">
+                {hours.map((hour, h) => {
+                  const i = d * 24 + h;
+                  const n = values[i];
+                  if (n === null) return <span key={hour} className="text-tertiary">—</span>;
+                  return (
+                    <button key={hour} type="button" aria-label={label(i)} aria-pressed={selected === i}
+                      onClick={() => setSelected(i)} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+                      onFocus={() => setHover(i)} onBlur={() => setHover(null)}
+                      className="h-8 rounded bg-line hover:ring-1 hover:ring-accent aria-pressed:ring-2 aria-pressed:ring-accent aria-pressed:ring-offset-1 aria-pressed:ring-offset-panel"
+                      style={n ? { backgroundColor: "rgb(var(--accent) / " + (0.2 + 0.8 * Math.sqrt(n / max)) + ")" } : undefined}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-small text-secondary">
