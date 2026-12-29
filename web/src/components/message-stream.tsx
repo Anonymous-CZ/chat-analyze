@@ -185,7 +185,7 @@ export function MessageStream() {
           <SearchPalette key={sessionKey} inline />
         </div>
         {(tab === "insights" || tab === "ai") && (
-          <AnalysisView key={sessionKey} scope="session" ai={tab === "ai"} />
+          <AnalysisView scope="session" ai={tab === "ai"} />
         )}
       </div>
     </section>
