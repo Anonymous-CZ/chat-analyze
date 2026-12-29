@@ -210,7 +210,7 @@ function DailyTrend({ data, params, kinds }: {
           {kinds.map((k) => <option key={k.kind} value={k.kind}>{k.name}</option>)}
         </Select>
       </div>
-      <EChart className="h-64 sm:h-80" option={option} />
+      <EChart className="h-64 overflow-hidden sm:h-80" option={option} />
     </Panel>
   );
 }
