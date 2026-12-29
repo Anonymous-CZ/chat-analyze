@@ -1,3 +1,4 @@
+import { invalidateIndex } from "../lib/index-cache";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -195,13 +196,10 @@ export function ImportPanel() {
         if (!ok) return;
         res = await api.importText(buildPayload(true));
       }
+      invalidateIndex(qc);
       setResult(res);
       setText("");
       setPickedFile(null);
-      void qc.invalidateQueries({ queryKey: ["accounts"] });
-      void qc.invalidateQueries({ queryKey: ["sessions"] });
-      void qc.invalidateQueries({ queryKey: ["overview"] });
-      void qc.invalidateQueries({ queryKey: ["messages"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {

@@ -22,7 +22,7 @@ func TestSegmentKeepsHanCharsSeparated(t *testing.T) {
 
 func TestFTSQueryQuotesAnds(t *testing.T) {
 	q := FTSQuery("索引 体积")
-	if q != `"索" AND "引" AND "体" AND "积"` {
+	if q != `"索 引" AND "体 积"` {
 		t.Fatalf("FTSQuery = %q", q)
 	}
 	if FTSQuery("   ") != "" {

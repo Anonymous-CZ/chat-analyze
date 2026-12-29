@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -189,8 +190,7 @@ type sessionKey struct {
 func (x *Index) sessionKeysByTitle(title string) ([]sessionKey, error) {
 	rows, err := x.db.Query(
 		`select source, account, session_id from session
-		 where ifnull(name,'')=? or ifnull(remark,'')=? or session_id=?;`,
-		title, title, title)
+		 where coalesce(nullif(remark,''),nullif(name,''),session_id)=?;`, title)
 	if err != nil {
 		return nil, err
 	}
@@ -270,37 +270,12 @@ type Hit struct {
 
 // Search 全文检索。
 func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
-	match := FTSQuery(q)
-	if match == "" {
-		return nil, nil
-	}
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
+	hits, _, err := x.SearchPage(context.Background(), SearchOptions{Filter: f, Query: q, Limit: limit})
+	return hits, err
+}
 
-	conds := []string{`msg_fts match ?`}
-	args := []any{match}
-	if f.Source != "" && f.Source != "mix" {
-		conds = append(conds, `f.source = ?`)
-		args = append(args, f.Source)
-	}
-	if f.Account != "" {
-		conds = append(conds, `f.account = ?`)
-		args = append(args, f.Account)
-	}
-	args = append(args, limit)
-
-	query := `select m.source, m.account, m.id, m.session_id, m.seq, m.sent_at, ifnull(m.sender_id,''),
-	                 ifnull(m.sender_name,''), m.is_self, m.kind, ifnull(m.text,''), ifnull(m.voice_text,''),
-	                 ifnull(m.quote_sender,''), ifnull(m.quote_text,''), ifnull(m.attachments,''),
-	                 ifnull(m.extra,''), ifnull(s.name,'')
-	          from msg_fts f
-	          join msg m on m.source=f.source and m.account=f.account and m.id=f.msg_id
-	          left join session s on s.source=m.source and s.account=m.account and s.session_id=m.session_id
-	          where ` + strings.Join(conds, " and ") + `
-	          order by m.sent_at desc limit ?;`
-
-	rows, err := x.db.Query(query, args...)
+func (x *Index) scanHits(ctx context.Context, query string, args ...any) ([]Hit, error) {
+	rows, err := x.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("检索失败: %w", err)
 	}
@@ -316,7 +291,7 @@ func (x *Index) Search(f Filter, q string, limit int) ([]Hit, error) {
 		if err := rows.Scan(&m.Source, &m.Account, &m.ID, &m.SessionID, &m.Seq, &sentAt,
 			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text, &m.VoiceText,
 			&quoteSender, &quoteText, &attachJSON, &extraJSON, &sessionName); err != nil {
-			continue
+			return nil, err
 		}
 		m.IsSelf = isSelf == 1
 		m.Kind = model.Kind(kind)

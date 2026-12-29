@@ -21,6 +21,16 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    // 图表依赖单独缓存，避免每次更新会话界面都重新打包整个图表库。
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("commonjsHelpers") || /\/node_modules\/(react|react-dom|scheduler)\//.test(id))
+            return "react";
+          if (/\/node_modules\/(echarts|zrender)\//.test(id)) return "charts";
+        },
+      },
+    },
     chunkSizeWarningLimit: 900,
   },
 });

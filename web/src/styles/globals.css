@@ -28,6 +28,48 @@
     overflow-wrap: anywhere;
   }
 
+  /* AI 分析结果：Markdown 排版，代码、表格和引用都保持在卡片内可读 */
+  .md-body h1,
+  .md-body h2,
+  .md-body h3,
+  .md-body h4 {
+    @apply mt-4 mb-2 font-semibold text-primary;
+    line-height: 1.4;
+  }
+  .md-body h1 { @apply text-title; }
+  .md-body h2 { @apply text-subhead; }
+  .md-body h3,
+  .md-body h4 { @apply text-body; }
+  .md-body > :first-child { margin-top: 0; }
+  .md-body > :last-child { margin-bottom: 0; }
+  .md-body p { @apply my-2; }
+  .md-body ul { @apply my-2 list-disc pl-5; }
+  .md-body ol { @apply my-2 list-decimal pl-5; }
+  .md-body li { @apply my-1; }
+  .md-body strong { @apply font-semibold text-primary; }
+  .md-body a {
+    @apply underline;
+    color: rgb(var(--accent-hover));
+    text-underline-offset: 2px;
+  }
+  .md-body code {
+    @apply rounded-sm bg-elevated px-1 py-0.5 font-mono text-small;
+    color: rgb(var(--text-primary));
+  }
+  .md-body pre {
+    @apply my-3 overflow-x-auto rounded-md border border-line bg-inset p-3 text-small;
+  }
+  .md-body pre code { @apply border-0 bg-transparent p-0; }
+  .md-body blockquote {
+    @apply my-2 border-l-2 border-line-strong pl-3 text-secondary;
+  }
+  .md-body hr { @apply my-4 border-line; }
+  .md-body table { @apply my-3 w-full border-collapse text-small; }
+  .md-body th,
+  .md-body td { @apply border border-line px-2 py-1 text-left; }
+  .md-body th { @apply bg-elevated font-medium; }
+  .md-body img { @apply max-w-full rounded-md; }
+
   /* 单行截断 */
   .truncate-1 {
     display: -webkit-box;

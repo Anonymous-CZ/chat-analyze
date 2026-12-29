@@ -1,0 +1,49 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/chenz/chat-analyze/internal/index"
+)
+
+func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
+	// URL.Query 会忽略编码错误，不能允许筛选条件被静默丢弃。
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "无法解析分析范围")
+		return
+	}
+	for _, values := range q {
+		if len(values) > 1 {
+			writeError(w, http.StatusBadRequest, "请勿重复指定分析范围")
+			return
+		}
+	}
+	o := index.InsightsOptions{
+		Scope: q.Get("scope"), Source: q.Get("source"), Account: q.Get("account"),
+		SessionID: q.Get("session"), Timezone: q.Get("timezone"),
+	}
+	for key, dest := range map[string]*int64{"from": &o.From, "to": &o.To} {
+		if q.Has(key) {
+			n, err := strconv.ParseInt(q.Get(key), 10, 64)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, key+" 必须是毫秒时间戳")
+				return
+			}
+			*dest = n
+		}
+	}
+	result, err := s.svc.Index().Insights(r.Context(), o)
+	if errors.Is(err, index.ErrInvalidInsights) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}

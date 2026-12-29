@@ -1,3 +1,4 @@
+import { invalidateIndex } from "../lib/index-cache";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -90,9 +91,7 @@ export function ExportRoute() {
         ]);
       }
       if (!res.snapshot.running) {
-        qc.invalidateQueries({ queryKey: ["overview"] });
-        qc.invalidateQueries({ queryKey: ["sessions"] });
-        qc.invalidateQueries({ queryKey: ["accounts"] });
+        invalidateIndex(qc);
         qc.invalidateQueries({ queryKey: ["export-env"] });
         qc.invalidateQueries({ queryKey: ["export-accounts"] });
       }

@@ -27,8 +27,8 @@ import type {
 // 所有请求都走同源（开发期由 vite proxy 转发到 127.0.0.1:8099），
 // 因此不需要配置 baseURL，也不会触发跨域预检。
 
-async function getJSON<T>(url: string): Promise<T> {
-  const resp = await fetch(url, { headers: { Accept: "application/json" } });
+async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const resp = await fetch(url, { headers: { Accept: "application/json" }, signal });
   if (!resp.ok) {
     const text = await resp.text();
     console.error("请求失败", url, resp.status, text);
@@ -92,7 +92,8 @@ export const api = {
     before?: number;
     limit?: number;
     [key: string]: unknown;
-  }) => getJSON<{ messages: Message[]; count: number }>(`/api/messages?${qs(params)}`),
+    aroundId?: string;
+  }, signal?: AbortSignal) => getJSON<{ messages: Message[]; count: number; session?: Session }>(`/api/messages?${qs(params)}`, signal),
 
   search: (params: {
     q: string;
@@ -100,14 +101,21 @@ export const api = {
     account?: string;
     limit?: number;
     [key: string]: unknown;
-  }) => getJSON<{ hits: Hit[]; count: number }>(`/api/search?${qs(params)}`),
+    cursor?: string;
+    from?: number;
+    to?: number;
+    kind?: string;
+  }, signal?: AbortSignal) => getJSON<{ hits: Hit[]; count: number; nextCursor?: string }>(`/api/search?${qs(params)}`, signal),
 
   overview: (params: { source?: string; account?: string } = {}) =>
     getJSON<Overview>(`/api/overview?${qs(params)}`),
 
   sync: (rebuild = false) =>
     fetch(`/api/sync${rebuild ? "?rebuild=1" : ""}`, { method: "POST" }).then(
-      (r) => r.json() as Promise<SyncStats>,
+      async (r) => {
+        if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+        return r.json() as Promise<SyncStats>;
+      },
     ),
 
   // 导入外部导出的聊天记录（zip / JSON / 文本），自动建索引。

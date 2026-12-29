@@ -1,0 +1,468 @@
+import { useQuery } from "@tanstack/react-query";
+import { CalendarDays, Clock3, Flame, TrendingUp } from "lucide-react";
+import { useMemo, useState } from "react";
+import { api } from "../lib/api";
+import { pad, sourceLabel } from "../lib/format";
+import { useTheme } from "../lib/theme";
+import { chartTooltip, chartTokens, EChart, type ChartOption } from "./echart";
+import { calendarYear } from "./insights-calendar";
+import { Button, EmptyState, Panel, Select, Spinner } from "./ui";
+
+type Params = Record<string, string | number | undefined>;
+type Rank = { name: string; messages: number };
+type DaySender = Rank;
+type CalendarHover = {
+  date: string;
+  count: number;
+  senders: DaySender[];
+  x: number;
+  y: number;
+  below: boolean;
+};
+interface InsightData {
+  messages: number;
+  sessions: number;
+  sessionType: string;
+  spanDays: number;
+  activeDays: number;
+  dailyAverage: number;
+  longestStreak: number;
+  daily: Record<string, number>;
+  dailySenders: Record<string, DaySender[]>;
+  hours: number[];
+  kinds: Record<string, number>;
+  sources: Record<string, number>;
+  topSessions: (Rank & { source: string; account: string; id: string })[];
+  senders: Rank[];
+  selfMessages: number;
+}
+
+async function loadInsights(params: Params, signal: AbortSignal): Promise<InsightData> {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, String(value));
+  }
+  const response = await fetch(`/api/insights?${search}`, { signal });
+  if (!response.ok) {
+    const reason = await response.json().catch(() => null);
+    throw new Error(reason?.error || `统计失败（${response.status}）`);
+  }
+  return response.json();
+}
+
+const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+function share(count: number, total: number) {
+  const percent = (count * 100) / total;
+  return percent > 0 && percent < 0.1 ? "<0.1%" : `${number.format(percent)}%`;
+}
+
+export function Insights({ params }: { params: Params }) {
+  const { data, isError, error, refetch } = useQuery({
+    queryKey: ["insights", params],
+    queryFn: ({ signal }) => loadInsights(params, signal),
+    retry: false,
+  });
+  const meta = useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: Infinity });
+  if (isError)
+    return (
+      <div className="py-16" role="alert">
+        <EmptyState
+          title="无法加载洞察"
+          desc={error.message}
+          action={<Button onClick={() => refetch()}>重试</Button>}
+        />
+      </div>
+    );
+  if (!data)
+    return (
+      <div className="flex items-center justify-center gap-2 py-16 text-small text-secondary" role="status">
+        <Spinner /> 正在统计消息…
+      </div>
+    );
+  if (!data.messages)
+    return (
+      <div className="py-16">
+        <EmptyState title="当前范围没有消息" desc="请调整日期或筛选条件，或检查聊天记录是否已导入。" />
+      </div>
+    );
+
+  const global = params.scope !== "session";
+  const group = data.sessionType === "group";
+  const labels = new Map(meta.data?.kinds.map((k) => [k.kind, k.label]));
+  const kinds = Object.entries(data.kinds)
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, messages]) => ({ name: labels.get(kind) ?? kind, messages }));
+  const platforms = Object.entries(data.sources)
+    .sort((a, b) => b[1] - a[1])
+    .map(([source, messages]) => ({ name: sourceLabel(source), messages }));
+
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-4">
+      <Summary key={JSON.stringify(params)} data={data} />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] gap-4">
+        <Breakdown title="消息类型分布" rows={kinds} total={data.messages} />
+        <HourChart hours={data.hours} />
+      </div>
+      {global ? (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] items-start gap-4">
+          <Breakdown title="平台占比" rows={platforms} total={data.messages} />
+          <Breakdown
+            title="活跃会话排行"
+            rows={data.topSessions.map((s) => ({
+              name: s.name || s.id,
+              detail: `${sourceLabel(s.source)} · ${s.account}`,
+              messages: s.messages,
+            }))}
+            total={data.messages}
+            ranked
+          />
+        </div>
+      ) : group ? (
+        <Breakdown title="成员发言排行" rows={data.senders} total={data.messages} ranked />
+      ) : (
+        <Breakdown
+          title="双方消息占比"
+          total={data.messages}
+          rows={[
+            { name: "我", messages: data.selfMessages },
+            { name: "对方", messages: data.messages - data.selfMessages },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+function Summary({ data }: { data: InsightData }) {
+  const dates = useMemo(() => Object.keys(data.daily).sort(), [data.daily]);
+  const first = dates[0];
+  const last = dates.at(-1);
+  const peak = dates.reduce((a, b) => (data.daily[b] > data.daily[a] ? b : a), first);
+  const peakHour = data.hours.indexOf(Math.max(...data.hours));
+  const metrics = [
+    ["会话数", data.sessions],
+    ["跨度天数", data.spanDays],
+    ["活跃天数", data.activeDays],
+    ["日均消息", data.dailyAverage],
+  ] as const;
+  const highlights = [
+    {
+      icon: CalendarDays,
+      label: "最活跃日期",
+      value: peak,
+      hint: `${number.format(data.daily[peak])} 条`,
+      tone: "text-info",
+    },
+    {
+      icon: Clock3,
+      label: "最活跃时段",
+      value: `${pad(peakHour)}:00 – ${pad(peakHour + 1)}:00`,
+      hint: `${number.format(data.hours[peakHour])} 条`,
+      tone: "text-accent-hover",
+    },
+    {
+      icon: Flame,
+      label: "最长连续活跃",
+      value: `${number.format(data.longestStreak)} 天`,
+      hint: "每天都有消息",
+      tone: "text-warning",
+    },
+    {
+      icon: TrendingUp,
+      label: "活跃率",
+      value: share(data.activeDays, data.spanDays),
+      hint: "活跃天数 / 跨度天数",
+      tone: "text-success",
+    },
+  ];
+  return (
+    <Panel className="min-w-0 rounded-lg bg-gradient-to-br from-info/5 via-panel to-accent/5 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+        <div>
+          <div className="flex items-baseline gap-2">
+            <strong className="text-3xl font-semibold tracking-tight tnum">
+              {number.format(data.messages)}
+            </strong>
+            <span className="text-small text-secondary">条消息</span>
+          </div>
+          <div className="mt-1 text-small text-secondary tnum">
+            {first} 至 {last}
+          </div>
+        </div>
+        <dl className="grid grow grid-cols-2 gap-3 sm:grid-cols-4">
+          {metrics.map(([label, value]) => (
+            <div key={label} className="flex flex-col-reverse gap-1 sm:text-center">
+              <dt
+                className="text-small text-secondary"
+                title={label === "日均消息" ? "消息总数除以跨度天数，包含没有消息的日期" : undefined}
+              >
+                {label}
+              </dt>
+              <dd className="text-title tnum">{value > 0 && value < 0.1 ? "<0.1" : number.format(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      {first && last && (
+        <Heatmap
+          key={`${first}-${last}`}
+          first={first}
+          last={last}
+          daily={data.daily}
+          senders={data.dailySenders ?? {}}
+        />
+      )}
+      <dl className="grid grid-cols-2 gap-4 border-t border-line pt-5 sm:grid-cols-4">
+        {highlights.map(({ icon: Icon, label, value, hint, tone }) => (
+          <div key={label}>
+            <dt className="flex items-center gap-1.5 text-small text-secondary">
+              <Icon size={15} className={tone} />
+              {label}
+            </dt>
+            <dd className="mt-1 text-subhead tnum">{value}</dd>
+            <dd className="text-micro text-secondary">{hint}</dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
+  );
+}
+
+function Heatmap({
+  first,
+  last,
+  daily,
+  senders,
+}: {
+  first: string;
+  last: string;
+  daily: InsightData["daily"];
+  senders: InsightData["dailySenders"];
+}) {
+  const start = Number(first.slice(0, 4));
+  const end = Number(last.slice(0, 4));
+  const [year, setYear] = useState(end);
+  const [hover, setHover] = useState<CalendarHover | null>(null);
+  const { days, weeks } = useMemo(() => calendarYear(year, daily), [year, daily]);
+  const max = Math.max(...days.map((d) => d.count));
+  const total = days.reduce((sum, d) => sum + d.count, 0);
+  const showHover = (event: React.PointerEvent<HTMLSpanElement>, date: string, count: number) => {
+    const cell = event.currentTarget;
+    const wrap = cell.closest("[data-heatmap]") as HTMLElement | null;
+    if (!wrap) return;
+    const cellRect = cell.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const localX = cellRect.left - wrapRect.left + cellRect.width / 2;
+    const localY = cellRect.top - wrapRect.top;
+    setHover({
+      date,
+      count,
+      senders: senders[date] ?? [],
+      x: Math.min(Math.max(localX, 128), Math.max(128, wrap.clientWidth - 128)),
+      y: localY < 72 ? localY + cellRect.height + 6 : localY - 6,
+      below: localY < 72,
+    });
+  };
+  return (
+    <section className="my-6" aria-label="每日消息热力图">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h3 className="text-subhead">每日消息</h3>
+        <span className="text-small text-secondary tnum">
+          {year} 年 · {number.format(total)} 条
+        </span>
+        {start !== end && (
+          <Select
+            aria-label="热力图年份"
+            className="ml-auto h-7 w-auto text-small"
+            value={year}
+            onChange={(e) => {
+              setYear(Number(e.target.value));
+              setHover(null);
+            }}
+          >
+            {Array.from({ length: end - start + 1 }, (_, i) => (
+              <option key={i} value={end - i}>
+                {end - i} 年
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
+      <div data-heatmap="true" className="relative">
+        <div className="overflow-x-auto pb-1">
+          <div
+            className="grid min-w-[1020px] items-center gap-px text-micro text-secondary sm:gap-[2px]"
+            style={{ gridTemplateColumns: `1.75rem repeat(${weeks},18px)` }}
+            onMouseLeave={() => setHover(null)}
+          >
+            {days
+              .filter((d) => d.date.endsWith("-01"))
+              .map((d) => (
+                <span
+                  key={d.date}
+                  className="whitespace-nowrap"
+                  style={{ gridColumn: d.week + 2, gridRow: 1 }}
+                >
+                  {Number(d.date.slice(5, 7))}
+                  <span className="hidden sm:inline">月</span>
+                </span>
+              ))}
+            {["周一", "周三", "周五", "周日"].map((label, i) => (
+              <span key={label} className="leading-none" style={{ gridColumn: 1, gridRow: 2 + i * 2 }}>
+                {label}
+              </span>
+            ))}
+            {days.map(({ date, row, week, count }) => {
+              const inRange = date >= first && date <= last;
+              const label = inRange ? `${date} · ${number.format(count)} 条` : `${date} · 消息跨度外`;
+              return (
+                <span
+                  key={date}
+                  role="img"
+                  aria-label={label}
+                  onPointerEnter={(e) => showHover(e, date, count)}
+                  className="aspect-square rounded-[2px] hover:ring-1 hover:ring-accent"
+                  style={{
+                    gridColumn: week + 2,
+                    gridRow: row + 2,
+                    background: count
+                      ? `rgb(var(--accent) / ${0.2 + 0.8 * Math.sqrt(count / max)})`
+                      : `rgb(var(--border-subtle) / ${inRange ? 1 : 0.32})`,
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+        {hover && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute z-20 w-max max-w-64 rounded-md border border-line bg-elevated px-2.5 py-2 text-small shadow-overlay"
+            style={{
+              left: hover.x,
+              top: hover.y,
+              transform: hover.below ? "translate(-50%,0)" : "translate(-50%,-100%)",
+            }}
+          >
+            <div className="font-medium text-primary tnum">
+              {hover.date} · {number.format(hover.count)} 条
+            </div>
+            {hover.senders.length ? (
+              <ul className="mt-1 space-y-0.5 text-secondary">
+                {hover.senders.map((s) => (
+                  <li key={s.name} className="flex items-center gap-2">
+                    <span className="max-w-40 truncate" title={s.name}>
+                      {s.name || "未知成员"}
+                    </span>
+                    <span className="ml-auto text-tertiary tnum">{number.format(s.messages)} 条</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-1 text-tertiary">没有可归到成员的消息</div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 text-micro text-secondary tnum">
+        <span>{hover ? `${hover.date} · ${number.format(hover.count)} 条` : "每格代表一天"}</span>
+        {max > 0 && (
+          <span className="ml-auto flex items-center gap-2">
+            0 <span className="h-2 w-20 rounded-full bg-gradient-to-r from-line via-accent/50 to-accent" />{" "}
+            {number.format(max)} 条
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Breakdown({
+  title,
+  rows,
+  total,
+  ranked,
+}: {
+  title: string;
+  rows: (Rank & { detail?: string })[];
+  total: number;
+  ranked?: boolean;
+}) {
+  return (
+    <Panel className="min-w-0 p-5">
+      <h3 className="mb-4 text-subhead">{title}</h3>
+      <ol className="max-h-60 space-y-3 overflow-y-auto pr-1 text-small">
+        {rows.map(({ name, detail, messages }, i) => (
+          <li key={i}>
+            <div className="mb-1 flex items-baseline gap-2">
+              {ranked && <span className="text-micro text-accent-hover tnum">{pad(i + 1)}</span>}
+              <span className="truncate" title={name}>
+                {name || "未知成员"}
+              </span>
+              {detail && (
+                <span className="truncate text-micro text-secondary" title={detail}>
+                  {detail}
+                </span>
+              )}
+              <span className="ml-auto shrink-0 tnum">{number.format(messages)} 条</span>
+              <span className="w-14 shrink-0 text-right text-secondary tnum">{share(messages, total)}</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-line">
+              <div
+                className="h-full rounded-full bg-accent/80"
+                style={{ width: `${(messages / total) * 100}%` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Panel>
+  );
+}
+
+function HourChart({ hours }: { hours: number[] }) {
+  const peak = Math.max(...hours);
+  const items = hours.map((count, i) => ({ count, hour: `${pad(i)}:00` }));
+  const { resolved } = useTheme();
+  const option = useMemo<ChartOption>(() => {
+    const t = chartTokens();
+    return {
+      animation: false,
+      grid: { left: 4, right: 10, top: 16, bottom: 0, containLabel: true },
+      xAxis: {
+        type: "category",
+        data: items.map((i) => i.hour),
+        axisTick: { show: false },
+        axisLine: { show: false },
+        axisLabel: { color: t.tertiary, fontSize: 11, interval: 3 },
+      },
+      yAxis: { type: "value", splitLine: { lineStyle: { color: t.border } } },
+      tooltip: {
+        ...chartTooltip(t),
+        trigger: "axis",
+        axisPointer: { type: "shadow", shadowStyle: { color: t.accentArea } },
+        valueFormatter: (value: number) => `${number.format(value)} 条`,
+      },
+      series: [
+        {
+          type: "bar",
+          name: "消息",
+          barMaxWidth: 22,
+          itemStyle: { borderRadius: [3, 3, 0, 0] },
+          data: items.map((i) => ({
+            value: i.count,
+            itemStyle: { color: i.count === peak ? t.accent : t.accentSoft },
+          })),
+        },
+      ],
+    };
+  }, [items, peak, resolved]);
+  return (
+    <Panel className="min-w-0 p-5">
+      <h3 className="mb-4 text-subhead">聊天时段分布</h3>
+      <div className="h-48">
+        <EChart className="h-full" option={option} />
+      </div>
+    </Panel>
+  );
+}

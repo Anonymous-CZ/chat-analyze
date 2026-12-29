@@ -29,17 +29,9 @@ const NAV: Array<{ name: RouteName; label: string; icon: ReactNode }> = [
 ];
 
 export function TopBar() {
-  const { route, navigate, source, setSource, account, setAccount, setSearchOpen, setAiOpen } =
-    useApp();
-
-  const meta = useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: Infinity });
-  const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
-
-  const sources = meta.data?.sources ?? [];
-  const accountList = accounts.data?.accounts ?? [];
-
+  const { route, navigate } = useApp();
   return (
-    <header className="fixed inset-x-0 top-0 z-30 flex h-topbar items-center gap-4 border-b border-line bg-panel/95 px-4 backdrop-blur">
+    <header className="fixed inset-x-0 top-0 z-30 flex h-topbar items-center gap-1 overflow-x-auto border-b border-line bg-panel/95 px-2 sm:gap-4 sm:px-4 backdrop-blur">
       <button
         type="button"
         onClick={() => navigate("overview")}
@@ -63,8 +55,29 @@ export function TopBar() {
         ))}
       </nav>
 
-      <div className="mx-1 h-5 w-px bg-line" />
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <Button variant="secondary" size="sm" onClick={() => navigate("export")} title="导出聊天记录">
+          <Upload className="h-3.5 w-3.5" />
+          导出
+        </Button>
 
+        <ThemeButton />
+      </div>
+    </header>
+  );
+}
+
+function ScopeBar() {
+  const { route, source, setSource, account, setAccount, setSearchOpen, openAnalysis, clearScope } = useApp();
+
+  const meta = useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: Infinity });
+  const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
+
+  const sources = meta.data?.sources ?? [];
+  const accountList = accounts.data?.accounts ?? [];
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-panel px-4 py-2">
       <div className="flex items-center gap-1" aria-label="数据来源">
         <SourceChip active={source === ""} onClick={() => setSource("")} label="全部" />
         {sources.map((s) => (
@@ -78,8 +91,13 @@ export function TopBar() {
       </div>
 
       <select
-        value={account}
-        onChange={(e) => setAccount(e.target.value)}
+        value={account ? JSON.stringify([source, account]) : ""}
+        onChange={(e) => {
+          if (!e.target.value) return setAccount("");
+          const [platform, id] = JSON.parse(e.target.value);
+          setSource(platform);
+          setAccount(id);
+        }}
         aria-label="选择账号"
         className="h-7 max-w-[180px] cursor-pointer truncate rounded-md border border-line-strong bg-inset px-2 text-small text-secondary transition-colors hover:text-primary focus:border-accent focus:outline-none"
       >
@@ -87,39 +105,33 @@ export function TopBar() {
         {accountList
           .filter((a) => !source || a.source === source)
           .map((a) => (
-            <option key={`${a.source}:${a.account}`} value={a.account}>
-              {a.source === "wechat" ? "微信" : a.source === "dingtalk" ? "钉钉" : a.source} ·{" "}
-              {a.account}
+            <option key={`${a.source}:${a.account}`} value={JSON.stringify([a.source, a.account])}>
+              {a.source === "wechat" ? "微信" : a.source === "dingtalk" ? "钉钉" : a.source} · {a.account}
             </option>
           ))}
       </select>
 
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setSearchOpen(true)}
-          className="group flex h-7 items-center gap-2 rounded-md border border-line-strong bg-inset px-2.5 text-small text-tertiary transition-colors hover:border-accent/60 hover:text-secondary"
-        >
-          <Search className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">检索</span>
-          <kbd className="hidden rounded-sm bg-elevated px-1 text-micro text-tertiary xl:inline">
-            ⌘K
-          </kbd>
+      {source && (
+        <button type="button" className="text-micro text-accent-hover" onClick={clearScope}>
+          切回全部
         </button>
-
-        <Button variant="secondary" size="sm" onClick={() => navigate("export")} title="导出聊天记录">
-          <Upload className="h-3.5 w-3.5" />
-          导出
-        </Button>
-
-        <Button variant="primary" size="sm" onClick={() => setAiOpen(true)} title="AI 分析">
-          <Sparkles className="h-3.5 w-3.5" />
-          分析
-        </Button>
-
-        <ThemeButton />
-      </div>
-    </header>
+      )}
+      {route.name === "chat" && (
+        <div className="ml-auto flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setSearchOpen(true)}>
+            <Search className="h-3.5 w-3.5" />
+            全局检索
+            <kbd className="hidden text-micro text-tertiary md:inline">
+              {navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}
+            </kbd>
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => openAnalysis("all")}>
+            <Sparkles className="h-3.5 w-3.5" />
+            全局分析
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -140,7 +152,7 @@ function NavTab({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex h-topbar items-center gap-1.5 px-3 text-small transition-colors duration-150 ease-calm",
+        "relative flex h-topbar shrink-0 items-center gap-1.5 px-1 sm:px-3 text-small transition-colors duration-150 ease-calm",
         active ? "text-primary" : "text-secondary hover:text-primary",
       )}
     >
@@ -151,15 +163,7 @@ function NavTab({
   );
 }
 
-function SourceChip({
-  active,
-  onClick,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
+function SourceChip({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
   return (
     <button
       type="button"
@@ -202,10 +206,15 @@ function ThemeButton() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  const { route } = useApp();
+  const scoped = route.name === "chat" || route.name === "overview";
   return (
     <div className="min-h-full bg-base">
       <TopBar />
-      <main className="pt-topbar">{children}</main>
+      <main className={scoped ? "flex h-dvh flex-col pt-topbar" : "pt-topbar"}>
+        {scoped && <ScopeBar />}
+        <div className={scoped ? "min-h-0 flex-1 overflow-auto" : undefined}>{children}</div>
+      </main>
     </div>
   );
 }

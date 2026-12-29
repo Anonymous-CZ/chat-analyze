@@ -1,12 +1,5 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Scope } from "./analysis";
 import type { Session } from "./types";
 
 // 路由用 hash，不需要 router 库：
@@ -40,8 +33,11 @@ interface AppState {
   current: Session | null;
   setCurrent: (s: Session | null) => void;
 
-  aiOpen: boolean;
-  setAiOpen: (v: boolean) => void;
+  analysis: Scope | null;
+  openAnalysis: (scope: Scope | null) => void;
+  anchorId: string;
+  setAnchorId: (id: string) => void;
+  clearScope: () => void;
 
   searchOpen: boolean;
   setSearchOpen: (v: boolean) => void;
@@ -53,12 +49,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [route, setRoute] = useState<Route>(() => parseHash());
   const [source, setSource] = useState("");
   const [account, setAccount] = useState("");
-  const [current, setCurrent] = useState<Session | null>(null);
-  const [aiOpen, setAiOpen] = useState(false);
+  const [current, updateCurrent] = useState<Session | null>(null);
+  const [analysis, openAnalysis] = useState<Scope | null>(null);
+  const [anchorId, setAnchorId] = useState("");
+  const setCurrent = useCallback((session: Session | null) => {
+    setAnchorId("");
+    updateCurrent(session);
+    openAnalysis((prev) => (prev === "session" ? null : prev));
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
+    const onHash = () => {
+      const next = parseHash();
+      setRoute(next);
+      if (next.name !== "chat") {
+        openAnalysis(null);
+        setSearchOpen(false);
+      }
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -81,12 +90,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setCurrent(null);
   }, []);
 
-  // ⌘K / Ctrl+K 打开检索，Esc 关闭浮层，/ 聚焦检索。
+  const clearScope = useCallback(() => pickSource(""), [pickSource]);
+  useEffect(() => {
+    if (searchOpen) openAnalysis(null);
+  }, [searchOpen]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       if (meta && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        navigate("chat");
         setSearchOpen((v) => !v);
         return;
       }
@@ -96,7 +110,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [navigate]);
 
   const value = useMemo<AppState>(
     () => ({
@@ -108,12 +122,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setAccount: pickAccount,
       current,
       setCurrent,
-      aiOpen,
-      setAiOpen,
+      analysis,
+      openAnalysis,
+      anchorId,
+      setAnchorId,
+      clearScope,
       searchOpen,
       setSearchOpen,
     }),
-    [route, navigate, pickSource, pickAccount, source, account, current, aiOpen, searchOpen],
+    [
+      route,
+      navigate,
+      pickSource,
+      pickAccount,
+      source,
+      account,
+      current,
+      setCurrent,
+      analysis,
+      anchorId,
+      clearScope,
+      searchOpen,
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

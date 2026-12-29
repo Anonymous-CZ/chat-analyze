@@ -1,10 +1,10 @@
+import { invalidateIndex } from "../lib/index-cache";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Pencil, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { formatDateTime } from "../lib/format";
 import { providerPresets, reasoningOptions } from "../lib/presets";
-import { useApp } from "../lib/state";
 import type { ModelView } from "../lib/types";
 import { Badge, Button, EmptyState, Field, Input, Panel, Select, Spinner } from "../components/ui";
 import { MediaCachePanel } from "../components/media-cache-panel";
@@ -44,7 +44,6 @@ interface RowNote {
 }
 
 export function SettingsRoute() {
-  const { source, account } = useApp();
   const qc = useQueryClient();
   const models = useQuery({ queryKey: ["models"], queryFn: api.models });
   const meta = useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: Infinity });
@@ -106,11 +105,7 @@ export function SettingsRoute() {
 
   const syncIndex = useMutation({
     mutationFn: (rebuild: boolean) => api.sync(rebuild),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
-      qc.invalidateQueries({ queryKey: ["overview"] });
-      qc.invalidateQueries({ queryKey: ["sessions"] });
-    },
+    onSettled: () => invalidateIndex(qc),
   });
 
   const applyPreset = (label: string) => {
@@ -506,6 +501,7 @@ export function SettingsRoute() {
           </div>
         </div>
 
+        {syncIndex.error && <p role="alert" className="mb-3 text-small text-danger">同步失败，数据可能不完整。{errText(syncIndex.error)} 请重新扫描。</p>}
         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-small">
           <Row label="数据根目录" value={meta.data?.info.dataRoot ?? "—"} />
           <Row label="索引文件" value={meta.data?.info.indexPath ?? "—"} />
@@ -553,7 +549,7 @@ export function SettingsRoute() {
       <MediaCachePanel />
 
       <p className="mt-4 text-micro text-tertiary">
-        当前筛选：{source || "融合"} / {account || "全部账号"}。分析时聊天内容会发送到你配置的模型服务，请自行评估隐私风险。
+        本地洞察无需配置模型。使用 AI 对话时，聊天内容会发送到所选模型服务。
       </p>
     </div>
   );

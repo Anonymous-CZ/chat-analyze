@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,6 +78,23 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "缺少 session 参数")
 		return
 	}
+	if r.URL.Query().Has("aroundId") {
+		f, id := filterOf(r), r.URL.Query().Get("aroundId")
+		if f.Source == "" || f.Source == "mix" || f.Account == "" || id == "" {
+			writeError(w, http.StatusBadRequest, "定位消息需要具体平台、账号、会话和消息 ID")
+			return
+		}
+		msgs, session, err := s.svc.Index().MessagesAround(f, sessionID, id)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			writeError(w, http.StatusNotFound, "找不到目标消息，可能已删除，请重新检索")
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"messages": nonNil(msgs), "count": len(msgs), "session": session})
+		}
+		return
+	}
 	before := queryInt64(r, "before", 0)
 	limit := queryInt(r, "limit", 200)
 
@@ -88,18 +107,30 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"hits": []any{}, "count": 0})
+	q := r.URL.Query()
+	o := index.SearchOptions{
+		Filter: filterOf(r), Query: strings.TrimSpace(q.Get("q")), SessionID: q.Get("session"),
+		Kind: q.Get("kind"), Cursor: q.Get("cursor"), Limit: queryInt(r, "limit", 100),
+	}
+	for key, dest := range map[string]*int64{"from": &o.From, "to": &o.To} {
+		if q.Has(key) {
+			*dest = queryInt64(r, key, -1)
+			if *dest < 0 {
+				writeError(w, http.StatusBadRequest, "检索日期必须是非负毫秒时间戳")
+				return
+			}
+		}
+	}
+	hits, next, err := s.svc.Index().SearchPage(r.Context(), o)
+	if errors.Is(err, index.ErrSearchCursor) || errors.Is(err, index.ErrInvalidInsights) {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	limit := queryInt(r, "limit", 100)
-	hits, err := s.svc.Index().Search(filterOf(r), q, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hits": nonNil(hits), "count": len(hits)})
+	writeJSON(w, http.StatusOK, map[string]any{"hits": nonNil(hits), "count": len(hits), "nextCursor": next})
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {

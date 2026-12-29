@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { AiDrawer } from "./components/ai-drawer";
 import { SearchPalette } from "./components/search-palette";
 import { Shell } from "./components/shell";
 import { api } from "./lib/api";
@@ -35,7 +34,6 @@ export function App() {
       {route.name === "export" ? <ExportRoute /> : null}
 
       <SearchPalette />
-      <AiDrawer />
     </Shell>
   );
 }

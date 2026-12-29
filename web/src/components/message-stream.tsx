@@ -1,28 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
-import { FileText, MapPin, Phone, Radio, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, FileText, MapPin, Phone, Radio, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { api, mediaURL } from "../lib/api";
 import { dayKey, formatClock, formatDay, formatSize, sourceLabel } from "../lib/format";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { Attachment, Message } from "../lib/types";
-import { Badge, EmptyState, Spinner } from "./ui";
+import { Badge, Button, EmptyState, Spinner } from "./ui";
 import { TranscodeButton } from "./transcode-button";
 
 // MessageStream 是中栏：按日期分组、自己右对齐、对方左对齐。
 export function MessageStream() {
-  const { current, source, account, setAiOpen } = useApp();
+  const { current, setCurrent, source, account, openAnalysis, anchorId, setAnchorId, setSearchOpen } = useApp();
 
   const q = useQuery({
-    queryKey: ["messages", current?.source, current?.account, current?.id, source, account],
-    queryFn: () =>
+    queryKey: ["messages", current?.source, current?.account, current?.id, source, account, anchorId],
+    queryFn: ({ signal }) =>
       api.messages({
         source: current?.source === "mix" ? undefined : current?.source || undefined,
         account: current?.account || undefined,
         session: current?.id ?? "",
-        limit: 400,
-      }),
+        aroundId: anchorId || undefined,
+        limit: anchorId ? 50 : 400,
+      }, signal),
     enabled: Boolean(current?.id),
+    retry: false,
   });
 
   const groups = useMemo(() => groupByDay(q.data?.messages ?? []), [q.data]);
@@ -33,25 +35,35 @@ export function MessageStream() {
       ? [current.source]
       : [];
   const bottomRef = useRef<HTMLDivElement>(null);
+  const targetRef = useRef<HTMLDivElement>(null);
+
+  // 跳转时先按来源、账号和会话 ID 定位，随后以服务端返回的会话替换占位信息。
+  useEffect(() => {
+    if (anchorId && !current?.type && q.data?.session && current !== q.data.session) {
+      setCurrent(q.data.session);
+      setAnchorId(anchorId);
+    }
+  }, [anchorId, current, q.data?.session, setCurrent, setAnchorId]);
 
   useEffect(() => {
     if (!q.isSuccess) return;
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [q.isSuccess, current?.id, q.dataUpdatedAt]);
+    if (anchorId) targetRef.current?.scrollIntoView({ block: "center" });
+    else bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [q.isSuccess, current?.source, current?.account, current?.id, anchorId]);
 
   if (!current) {
     return (
       <EmptyState
         title="选择一个会话"
-        desc="左侧列表里选择会话查看消息；也可以用顶栏检索定位到具体一句话。"
+        desc="从左侧列表选择会话，或用全局检索定位到具体一句话。"
       />
     );
   }
 
   return (
-    <section className="flex h-[calc(100vh-48px)] min-w-[480px] flex-1 flex-col bg-base">
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-5">
-        <h1 className="text-title text-primary">{current.remark || current.name}</h1>
+    <section className="flex h-full min-w-0 flex-1 flex-col bg-base">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+        <h1 className="max-w-[45%] truncate text-title text-primary" title={current.remark || current.name}>{current.remark || current.name}</h1>
         {srcs.map((s) => (
           <span
             key={s}
@@ -66,7 +78,7 @@ export function MessageStream() {
         {current.type === "group" ? (
           <Badge tone="info">{current.memberCount ?? 0} 人</Badge>
         ) : null}
-        <span className="text-small text-tertiary">{current.messages} 条消息</span>
+        {current.messages > 0 ? <span className="text-small text-tertiary">{current.messages} 条消息</span> : null}
         {/* 融合视图没有唯一来源，无法定位归档账号，补转码只在单来源会话里出现。 */}
         {current.source !== "mix" ? (
           <span className="ml-auto">
@@ -79,7 +91,7 @@ export function MessageStream() {
         ) : null}
         <button
           type="button"
-          onClick={() => setAiOpen(true)}
+          onClick={() => openAnalysis("session")}
           className={
             current.source === "mix"
               ? "ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-accent/12 px-2.5 text-small text-accent-hover transition-colors hover:bg-accent/20"
@@ -91,11 +103,31 @@ export function MessageStream() {
         </button>
       </div>
 
+      {anchorId ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line bg-accent/5 px-2 py-1 text-small text-secondary">
+          <Button variant="ghost" size="sm" onClick={() => setSearchOpen(true)}>
+            <ArrowLeft className="h-3.5 w-3.5" />返回检索结果
+          </Button>
+          <span className="max-w-[40%] truncate" title={current.account}>{current.account}</span>
+          <Button variant="ghost" size="sm" onClick={() => setAnchorId("")}>
+            <ArrowDown className="h-3.5 w-3.5" />回到最新消息
+          </Button>
+        </div>
+      ) : null}
+
       <div className="flex-1 overflow-y-auto px-5 py-4">
         {q.isLoading ? (
           <div className="flex h-24 items-center justify-center">
             <Spinner />
           </div>
+        ) : q.isError ? (
+          <EmptyState
+            title={anchorId ? "无法定位原文" : "加载消息失败"}
+            desc={q.error.message}
+            action={<Button size="sm" onClick={() => q.refetch()}>重试</Button>}
+          />
+        ) : anchorId && !q.data?.messages?.some((m) => m.id === anchorId) ? (
+          <EmptyState title="目标消息已删除或不在当前归档中" desc="请返回检索结果并重新检索。" />
         ) : (q.data?.messages?.length ?? 0) === 0 ? (
           <EmptyState title="这个会话没有消息" desc="可能只导出了文本，或该会话已被清空。" />
         ) : (
@@ -109,7 +141,8 @@ export function MessageStream() {
               </div>
               {g.items.map((m, i) => (
                 <Bubble
-                  key={m.id}
+                  key={JSON.stringify([m.source, m.account, m.id])}
+                  targetRef={anchorId && m.id === anchorId ? targetRef : undefined}
                   msg={m}
                   prev={g.items[i - 1]}
                   showSource={current.source === "mix"}
@@ -148,10 +181,12 @@ function Bubble({
   msg,
   prev,
   showSource,
+  targetRef,
 }: {
   msg: Message;
   prev?: Message;
   showSource: boolean;
+  targetRef?: Ref<HTMLDivElement>;
 }) {
   const self = Boolean(msg.isSelf);
   const sameSender =
@@ -159,7 +194,7 @@ function Bubble({
     prev.senderId === msg.senderId &&
     prev.isSelf === msg.isSelf &&
     prev.source === msg.source;
-  const showMeta = !sameSender;
+  const showMeta = !sameSender || !!targetRef;
 
   return (
     <div className={cn("flex flex-col", self ? "items-end" : "items-start", showMeta ? "mt-5" : "mt-2")}>
@@ -184,9 +219,11 @@ function Bubble({
       ) : null}
 
       <div
+        ref={targetRef}
         className={cn(
           "max-w-[min(68ch,72%)] rounded-lg px-3.5 py-2 text-body",
           self ? "bg-selfbubble text-primary" : "bg-elevated text-primary",
+          targetRef && "ring-2 ring-accent ring-offset-2 ring-offset-base",
         )}
       >
         {msg.quote?.text ? (

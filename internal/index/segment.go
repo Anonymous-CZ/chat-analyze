@@ -9,8 +9,7 @@ import (
 //
 // 为什么不用分词词典：聊天记录的查询以「人名 + 关键词」为主，两字即可命中；
 // FTS5 的 unicode61 分词器对连续汉字无能为力（整段被当成一个 token），
-// 逐字切分后用 AND 连接即可做到「输入两个汉字就能搜到」，
-// 代价是索引略大、无法做短语匹配——对导出浏览场景完全够用。
+// 逐字切分保留位置，允许用 FTS 短语匹配任意长度的连续汉字。
 func Segment(s string) string {
 	if s == "" {
 		return ""
@@ -47,17 +46,16 @@ func Segment(s string) string {
 
 // FTSQuery 把用户输入转成安全的 FTS5 查询串。
 //
-// 逐字切分后每个 token 加双引号并用 AND 连接：
-// 既避免用户输入 MATCH 语法字符（如 "*  OR NEAR(" ）导致语法错误，
-// 也保证多字查询是「同时包含」而不是「包含任一」。
+// 每个空白分隔的词独立成为安全的短语，多个词用 AND 连接。
 func FTSQuery(q string) string {
-	tokens := strings.Fields(Segment(q))
+	tokens := strings.Fields(q)
 	if len(tokens) == 0 {
 		return ""
 	}
 	parts := make([]string, 0, len(tokens))
 	for _, t := range tokens {
-		if t == "" {
+		t = Segment(t)
+		if strings.Trim(t, "_@.- ") == "" {
 			continue
 		}
 		parts = append(parts, `"`+strings.ReplaceAll(t, `"`, `""`)+`"`)

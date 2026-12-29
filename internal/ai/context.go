@@ -32,8 +32,9 @@ type ContextOptions struct {
 	Account   string
 	SessionID string
 
-	From time.Time
-	To   time.Time
+	From     time.Time
+	To       time.Time
+	Location *time.Location
 
 	// BudgetChars 是正文预算（字符数）。实际值取该值与「模型窗口 × 0.6」的较小者。
 	BudgetChars int
@@ -107,6 +108,9 @@ func BuildContext(idx *index.Index, o ContextOptions) (Context, error) {
 	omitted := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
+		if o.Location != nil {
+			m.SentAt = m.SentAt.In(o.Location)
+		}
 		body, ok := renderBody(m, o.Include, o.DescribeSticker)
 		if !ok {
 			continue
@@ -181,9 +185,9 @@ func renderBody(m model.Message, inc Include, describe func(model.Message) strin
 		return "", false
 	}
 	body := m.Text
-	// 语音消息正文为空，但本地库若存了微信的转写，就把它当内容交给模型。
-	if body == "" && m.VoiceText != "" {
-		body = m.VoiceText
+	// 与全文索引保持一致，语音转写可与说明文字同时存在。
+	if m.VoiceText != "" {
+		body = m.DisplayText()
 	}
 
 	// 图片/表情本身没有文字，但表情库有标签时把它写进上下文，

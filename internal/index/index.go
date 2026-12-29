@@ -44,7 +44,8 @@ func Open(path string) (*Index, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	// 先只创建元数据表，避免给即将丢弃的旧消息表创建耗时的复合索引。
+	if _, err := db.Exec(schemaMeta); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("初始化索引失败: %w", err)
 	}
@@ -60,6 +61,9 @@ func (x *Index) checkSchemaVersion() error {
 	var cur string
 	err := x.db.QueryRow(`select value from meta where key='schema_version';`).Scan(&cur)
 	if errors.Is(err, sql.ErrNoRows) {
+		if _, err = x.db.Exec(schema); err != nil {
+			return fmt.Errorf("初始化索引失败: %w", err)
+		}
 		_, err = x.db.Exec(`insert into meta(key,value) values('schema_version',?);`, fmt.Sprint(SchemaVersion))
 		return err
 	}
@@ -67,7 +71,8 @@ func (x *Index) checkSchemaVersion() error {
 		return err
 	}
 	if cur == fmt.Sprint(SchemaVersion) {
-		return nil
+		_, err = x.db.Exec(schema)
+		return err
 	}
 	// 结构升级：直接删表重建。索引本身几十秒就能重建，不需要迁移代码。
 	// 不能只 delete 行：新增列不会出现在已存在的表上（CREATE TABLE IF NOT EXISTS
@@ -131,7 +136,7 @@ func (x *Index) Sync(root string) (Stats, error) {
 		srcDir := filepath.Join(root, srcEntry.Name())
 		accounts, err := os.ReadDir(srcDir)
 		if err != nil {
-			continue
+			return st, err
 		}
 		for _, accEntry := range accounts {
 			if !accEntry.IsDir() || strings.Contains(accEntry.Name(), ".tmp-") {
@@ -140,8 +145,11 @@ func (x *Index) Sync(root string) (Stats, error) {
 			dir := filepath.Join(srcDir, accEntry.Name())
 			rd, err := archive.Open(dir)
 			if err != nil {
-				// 不是有效归档（例如数据根下的 partial-*/ 片段快照）不计入统计。
-				continue
+				// 非归档目录可以跳过，损坏的归档必须报错，不能误删已有索引。
+				if _, statErr := os.Stat(filepath.Join(dir, "manifest.json")); os.IsNotExist(statErr) {
+					continue
+				}
+				return st, fmt.Errorf("打开归档 %s 失败: %w", dir, err)
 			}
 			st.Archives++
 			manifest := rd.Manifest()
@@ -157,7 +165,6 @@ func (x *Index) Sync(root string) (Stats, error) {
 			}
 			st.Sessions += sessions
 			st.Messages += messages
-			_ = x.markSynced(manifest.Source, manifest.Account, fp)
 		}
 	}
 
@@ -210,7 +217,7 @@ func (x *Index) pruneMissing(seen map[string]bool) error {
 	}()
 	for _, k := range stale {
 		for _, stmt := range []string{
-			`delete from msg_fts where source=? and account=?;`,
+			deleteAccountFTS,
 			`delete from msg where source=? and account=?;`,
 			`delete from session where source=? and account=?;`,
 			`delete from sync_state where source=? and account=?;`,
@@ -225,7 +232,7 @@ func (x *Index) pruneMissing(seen map[string]bool) error {
 
 func fingerprint(m archive.Manifest) string {
 	// import:rev 必须进指纹：补充消息不改变导出时间，否则导入后索引不会重建。
-	return fmt.Sprintf("%d|%d|%d|%d|%s", m.SchemaVersion, m.ExportedAt.Unix(), m.Messages, m.Sessions,
+	return fmt.Sprintf("%d|%d|%d|%d|%s", m.SchemaVersion, m.ExportedAt.UnixNano(), m.Messages, m.Sessions,
 		m.Extra[archive.ImportRevisionKey])
 }
 
@@ -235,13 +242,7 @@ func (x *Index) isSynced(source, account, fp string) bool {
 	return err == nil && cur == fp
 }
 
-func (x *Index) markSynced(source, account, fp string) error {
-	_, err := x.db.Exec(
-		`insert into sync_state(source,account,fingerprint,synced_at) values(?,?,?,?)
-		 on conflict(source,account) do update set fingerprint=excluded.fingerprint, synced_at=excluded.synced_at;`,
-		source, account, fp, time.Now().Unix())
-	return err
-}
+const deleteAccountFTS = `delete from msg_fts where rowid in (select docid from msg where source=? and account=?)`
 
 // loadArchive 把一个归档整体灌入索引（先清后写，单事务）。
 func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err error) {
@@ -258,7 +259,7 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	}()
 
 	for _, stmt := range []string{
-		`delete from msg_fts where source=? and account=?;`,
+		deleteAccountFTS,
 		`delete from msg where source=? and account=?;`,
 		`delete from session where source=? and account=?;`,
 	} {
@@ -304,7 +305,7 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		sessions++
 	}
 
-	msgStmt, err := tx.Prepare(`insert or replace into msg
+	msgStmt, err := tx.Prepare(`insert into msg
 		(source,account,id,session_id,seq,sent_at,sender_id,sender_name,is_self,kind,text,voice_text,
 		 quote_sender,quote_text,attachments,extra)
 		values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -313,7 +314,7 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 	}
 	defer msgStmt.Close()
 
-	ftsStmt, err := tx.Prepare(`insert into msg_fts(source,account,msg_id,text) values(?,?,?,?)`)
+	ftsStmt, err := tx.Prepare(`insert into msg_fts(rowid,text,quote_text) values(?,?,?)`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -365,10 +366,11 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 			}
 		}
 		baseID := m.ID
-		if n := seenIDs[baseID]; n > 0 {
+		for n := seenIDs[baseID]; seenIDs[m.ID] > 0; n++ {
 			m.ID = fmt.Sprintf("%s#%d", baseID, n+1)
+			seenIDs[baseID] = n + 1
 		}
-		seenIDs[baseID]++
+		seenIDs[m.ID] = 1
 
 		attachJSON, _ := json.Marshal(m.Attachments)
 		extraJSON, _ := json.Marshal(m.Extra)
@@ -376,18 +378,18 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		if m.Quote != nil {
 			quoteSender, quoteText = m.Quote.Sender, m.Quote.Text
 		}
-		if _, e := msgStmt.Exec(m.Source, m.Account, m.ID, m.SessionID, m.Seq, millis(m.SentAt),
+		result, e := msgStmt.Exec(m.Source, m.Account, m.ID, m.SessionID, m.Seq, millis(m.SentAt),
 			m.SenderID, m.SenderName, boolInt(m.IsSelf), string(m.Kind), m.Text, m.VoiceText,
-			quoteSender, quoteText, string(attachJSON), string(extraJSON)); e != nil {
+			quoteSender, quoteText, string(attachJSON), string(extraJSON))
+		if e != nil {
 			return e
 		}
-		// 语音转写与正文一起进 FTS：语音也能被关键词命中，
-		// 但正文列仍是空的，不会把语音算成文字消息。
-		searchable := m.DisplayText()
-		if searchable == "" {
-			searchable = m.Kind.Placeholder()
+		docID, e := result.LastInsertId()
+		if e != nil {
+			return e
 		}
-		if _, e := ftsStmt.Exec(m.Source, m.Account, m.ID, Segment(searchable)); e != nil {
+		// 引用单列，避免短语跨越正文和引用的边界。
+		if _, e := ftsStmt.Exec(docID, Segment(m.DisplayText()), Segment(cleanQuoteText(quoteText))); e != nil {
 			return e
 		}
 		counts[m.SessionID]++
@@ -432,6 +434,11 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		}
 	}
 
+	if _, err = tx.Exec(`insert into sync_state(source,account,fingerprint,synced_at) values(?,?,?,?)
+		on conflict(source,account) do update set fingerprint=excluded.fingerprint, synced_at=excluded.synced_at`,
+		manifest.Source, manifest.Account, fingerprint(manifest), time.Now().Unix()); err != nil {
+		return sessions, messages, err
+	}
 	if err = tx.Commit(); err != nil {
 		return sessions, messages, err
 	}

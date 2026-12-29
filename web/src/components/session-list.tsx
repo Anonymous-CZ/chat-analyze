@@ -42,14 +42,13 @@ export function SessionList() {
       if (!k) return true;
       return (
         s.name.toLowerCase().includes(k) ||
-        (s.remark ?? "").toLowerCase().includes(k) ||
-        (s.lastText ?? "").toLowerCase().includes(k)
+        (s.remark ?? "").toLowerCase().includes(k)
       );
     });
   }, [q.data, keyword, kind]);
 
   return (
-    <aside className="flex h-[calc(100vh-48px)] w-[320px] shrink-0 flex-col border-r border-line bg-panel">
+    <aside className="flex h-full w-[clamp(150px,30vw,320px)] shrink-0 flex-col border-r border-line bg-panel">
       <div className="border-b border-line p-3">
         <input
           value={keyword}
@@ -65,7 +64,7 @@ export function SessionList() {
               aria-pressed={kind === o.key}
               onClick={() => setKind(o.key)}
               className={cn(
-                "h-6 rounded px-2 text-micro transition-colors duration-150 ease-calm",
+                "h-6 flex-1 whitespace-nowrap rounded px-1 text-micro transition-colors duration-150 ease-calm md:flex-none md:px-2",
                 kind === o.key
                   ? "bg-accent/15 text-accent-hover"
                   : "text-secondary hover:bg-elevated hover:text-primary",
@@ -103,7 +102,7 @@ export function SessionList() {
               <SessionItem
                 key={`${s.source}:${s.account}:${s.id}`}
                 session={s}
-                active={current?.id === s.id && current?.source === s.source}
+                active={current?.id === s.id && current?.source === s.source && current?.account === s.account}
                 onClick={() => {
                   setCurrent(s);
                   navigate("chat");
@@ -149,7 +148,7 @@ function SessionItem({
 
         <span
           className={cn(
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-small font-medium",
+            "hidden h-9 w-9 shrink-0 items-center justify-center rounded-full text-small font-medium md:flex",
             session.type === "group"
               ? "bg-info/15 text-info"
               : "bg-elevated text-secondary",
