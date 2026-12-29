@@ -65,10 +65,10 @@ export function AnalysisView(props: { scope: "all" } | { scope: "session"; ai: b
         </header>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-6xl px-3 pb-8 sm:px-6">
+        <div className={`mx-auto w-full px-3 pb-8 sm:px-6 ${ai ? "max-w-6xl" : "2xl:px-8"}`}>
           <div className="flex flex-wrap items-center justify-end gap-1 py-3 text-small text-secondary">
             {period === "custom" && (
-              <div className="mr-auto flex items-center gap-2">
+              <div className="mr-auto flex flex-wrap items-center gap-2">
                 <input
                   type="date"
                   aria-label="开始日期"
