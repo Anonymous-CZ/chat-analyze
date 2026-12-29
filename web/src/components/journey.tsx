@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CalendarDays, Clock3, Flame, Moon } from "lucide-react";
 import { dayKey, formatDateTime, sourceLabel } from "../lib/format";
 import { elapsed, spanDays, summarize, type JourneyData, type Month, type NodeMessage } from "../lib/journey";
@@ -95,6 +95,23 @@ export function Journey({ data, from, to }: { data: JourneyData; from: number; t
 function Footprint({ years, peak }: { years: ReturnType<typeof summarize>["years"]; peak: Month }) {
   const [chosen, choose] = useState(peak.month);
   const [hover, setHover] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const selected = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const cell = selected.current;
+    if (!box || !cell) return;
+    // 只移动网格自身，避免切换会话时把整页滚到足迹区域。
+    const reveal = () => {
+      const left = cell.getBoundingClientRect().left - box.getBoundingClientRect().left;
+      if (left < 64 || left + cell.offsetWidth > box.clientWidth)
+        box.scrollLeft += left - (box.clientWidth - cell.offsetWidth) / 2;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [chosen]);
   const current = years.flatMap((y) => y.cells).find((m) => m?.month === (hover ?? chosen)) ?? peak;
   return (
     <Panel className="min-w-0 p-4 sm:p-6">
@@ -102,7 +119,7 @@ function Footprint({ years, peak }: { years: ReturnType<typeof summarize>["years
         <h3 className="text-subhead">每月消息足迹</h3>
         <span className="text-small font-medium text-accent-hover tnum" aria-live="polite">{monthLabel(current)}</span>
       </div>
-      <div className="overflow-x-auto pb-1">
+      <div ref={scroller} className="overflow-x-auto pb-1">
         <div className="grid min-w-[700px] grid-cols-[3.5rem_repeat(12,minmax(0,1fr))] items-center gap-1.5 p-1 text-center text-small tnum"
           onMouseLeave={() => setHover(null)}>
           <span />
@@ -115,6 +132,7 @@ function Footprint({ years, peak }: { years: ReturnType<typeof summarize>["years
                 const intensity = Math.sqrt(m.messages / peak.messages);
                 return (
                   <button key={i} type="button" aria-label={monthLabel(m)} aria-pressed={m.month === chosen}
+                    ref={m.month === chosen ? selected : undefined}
                     onMouseEnter={() => setHover(m.month)} onMouseLeave={() => setHover(null)}
                     onClick={() => choose(m.month)}
                     className="h-10 rounded-md bg-inset font-medium hover:ring-1 hover:ring-accent aria-pressed:ring-2 aria-pressed:ring-accent aria-pressed:ring-offset-1 aria-pressed:ring-offset-panel"
