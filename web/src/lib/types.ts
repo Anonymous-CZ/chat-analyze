@@ -80,6 +80,7 @@ export interface Member {
 }
 
 export interface Session {
+  initialInsight?: "关系";
   id: string;
   source: string;
   account: string;

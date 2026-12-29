@@ -1,10 +1,10 @@
 import { init, use, type EChartsCoreOption } from "echarts/core";
-import { BarChart, LineChart, PieChart } from "echarts/charts";
+import { BarChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
 import { DataZoomSliderComponent, GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
 
-use([BarChart, PieChart, LineChart, DataZoomSliderComponent, GridComponent, TooltipComponent, CanvasRenderer]);
+use([BarChart, PieChart, LineChart, ScatterChart, DataZoomSliderComponent, GridComponent, TooltipComponent, CanvasRenderer]);
 
 export type ChartOption = EChartsCoreOption;
 
@@ -43,7 +43,7 @@ export function chartTooltip(tokens = chartTokens()) {
 }
 
 // 轻封装替代 recharts：容器尺寸变化时重绘，数据或主题变化时全量替换配置。
-export function EChart({ className, option }: { className?: string; option: ChartOption }) {
+export function EChart({ className, option, onPoint }: { className?: string; option: ChartOption; onPoint?: (index: number) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<ReturnType<typeof init> | null>(null);
 
@@ -60,6 +60,14 @@ export function EChart({ className, option }: { className?: string; option: Char
       chart.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || !onPoint) return;
+    const click = (event: { dataIndex: number }) => onPoint(event.dataIndex);
+    instance.on("click", click);
+    return () => { instance.off("click", click); };
+  }, [onPoint]);
 
   useEffect(() => {
     chart.current?.setOption(option, true);

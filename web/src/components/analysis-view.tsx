@@ -105,7 +105,7 @@ export function AnalysisView(props: { scope: "all" } | { scope: "session"; ai: b
           ) : ai ? (
             <AiPanel key={JSON.stringify(params)} params={params} />
           ) : (
-            <Insights params={params} />
+            <Insights params={params} initialTab={scope === "session" ? current?.initialInsight : undefined} />
           )}
         </div>
       </div>

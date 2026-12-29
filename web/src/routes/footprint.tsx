@@ -8,6 +8,7 @@ import { movePeriod, summarize, type Footprint } from "../lib/footprint";
 import { useApp } from "../lib/state";
 import { useTheme } from "../lib/theme";
 import { TimeSpentView } from "../components/time-spent-view";
+import { ChangesView } from "../components/changes-view";
 
 const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 type Period = { year: number; month: number };
@@ -18,32 +19,41 @@ export function FootprintRoute() {
   const params = { source, account, timezone };
   const [chosen, setPeriod] = useState<Period | null>(null);
   const [tab, setTab] = useState("关于我");
+  const comparing = tab === "关系变化";
+  const changes = useQuery({
+    queryKey: ["insights", "footprintChanges", params],
+    queryFn: ({ signal }) => api.footprintChanges(params, signal),
+    enabled: comparing,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const query = useQuery({
+    enabled: !comparing,
     queryKey: ["insights", "footprint", params],
     queryFn: ({ signal }) => api.footprint(params, signal),
     staleTime: 5 * 60_000,
   });
-  const months = useMemo(() => Object.keys(query.data ?? {}).filter((s) => s.length === 7).sort(), [query.data]);
+  const months = useMemo(() => comparing
+    ? changes.data?.flatMap(a => [a.first.slice(0, 7), a.last.slice(0, 7), ...Object.keys(a.groups),
+      ...a.contacts.flatMap(c => Object.keys(c.months))]).sort() ?? []
+    : Object.keys(query.data ?? {}).filter((s) => s.length === 7).sort(), [query.data, comparing, changes.data]);
   const latest = months.at(-1);
   const year = chosen?.year ?? (latest ? Number(latest.slice(0, 4)) : new Date().getFullYear());
   const month = chosen?.month ?? 0;
   const firstYear = Math.min(year, Number(months[0]?.slice(0, 4) ?? year));
-  const lastYear = Math.max(year, Number(latest?.slice(0, 4) ?? year));
+  const lastYear = Math.max(year, Number(latest?.slice(0, 4) ?? year), comparing ? new Date().getFullYear() : year);
   const lastMonth = months.filter((s) => s.startsWith(year + "-")).at(-1);
   return (
     <section className="mx-auto grid w-full min-w-0 grid-cols-1 gap-4 px-3 py-4 sm:px-6 2xl:px-8" aria-label="足迹">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="足迹视图" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-small">
-          {["关于我", "时间投入"].map((name) => (
+          {["关于我", "时间投入", "关系变化"].map((name) => (
             <button key={name} type="button" aria-current={tab === name ? "page" : undefined}
               className="border-b-2 border-transparent px-1 py-2 text-secondary hover:text-primary aria-[current=page]:border-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-hover"
               onClick={() => setTab(name)}>
               {name}
             </button>
           ))}
-          <button type="button" disabled className="flex cursor-not-allowed items-center gap-1 text-secondary">
-            关系变化<span className="rounded bg-inset px-1 py-0.5 text-micro">待实现</span>
-          </button>
         </nav>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex gap-1 rounded-md border border-line bg-panel p-1">
@@ -76,7 +86,13 @@ export function FootprintRoute() {
           </div>
         </div>
       </div>
-      {query.isError ? (
+      {comparing ? changes.isError ? (
+        <div role="alert"><EmptyState title="无法加载互动变化" desc={changes.error.message}
+          action={<Button onClick={() => changes.refetch()}>重试</Button>} /></div>
+      ) : !changes.data ? <div role="status"><Spinner />正在本地汇总互动记录…</div>
+        : <ChangesView key={JSON.stringify([source, account, year, month])} accounts={changes.data}
+            year={year} month={month} timezone={timezone} />
+      : query.isError ? (
         <div role="alert" className="py-16"><EmptyState title="无法加载个人足迹" desc={query.error.message}
           action={<Button onClick={() => query.refetch()}>重试</Button>} /></div>
       ) : !query.data ? (

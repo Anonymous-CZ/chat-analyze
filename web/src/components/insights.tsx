@@ -67,8 +67,8 @@ function share(count: number, total: number) {
   return percent > 0 && percent < 0.1 ? "<0.1%" : `${number.format(percent)}%`;
 }
 
-export function Insights({ params }: { params: Params }) {
-  const [tab, setTab] = useState("总览");
+export function Insights({ params, initialTab }: { params: Params; initialTab?: string }) {
+  const [tab, setTab] = useState(initialTab ?? "总览");
   const relation = tab === "关系";
   const topics = useQuery({
     queryKey: ["insights", "topics", params],

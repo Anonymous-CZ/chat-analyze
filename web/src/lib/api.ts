@@ -113,6 +113,9 @@ export const api = {
   footprint: (params: { source?: string; account?: string; timezone: string }, signal: AbortSignal) =>
     getJSON<import("./footprint").Footprint>(`/api/insights/footprint?${qs({ ...params, scope: "all" })}`, signal),
 
+  footprintChanges: (params: { source?: string; account?: string; timezone: string }, signal: AbortSignal) =>
+    getJSON<import("./footprint-changes").ChangeAccount[]>(`/api/insights/footprint/changes?${qs({ ...params, scope: "all" })}`, signal),
+
   footprintTime: (params: { source?: string; account?: string; timezone: string }, signal: AbortSignal) =>
     getJSON<import("./time-spent").TimeSpent>(`/api/insights/footprint/time?${qs({ ...params, scope: "all" })}`, signal),
 
