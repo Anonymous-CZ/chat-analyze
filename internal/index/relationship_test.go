@@ -65,6 +65,14 @@ func TestRelationship(t *testing.T) {
 		t.Fatalf("区间 %+v", a)
 	}
 	o.From, o.To = 0, 0
+	if _, err := x.db.Exec(`update session set remark='朋友' where session_id='s'`); err != nil {
+		t.Fatal(err)
+	}
+	o.Source, o.Account, o.SessionID = "mix", "", "朋友"
+	if get("ok")[0].Self.Messages != 2 {
+		t.Fatal("唯一融合名应还原微信账号和本人身份")
+	}
+	o.Source, o.Account, o.SessionID = "wechat", "a", "s"
 	add("8", "other", "text", time.Minute, false)
 	get("ambiguous")
 	o.SessionID = "g"
@@ -72,7 +80,11 @@ func TestRelationship(t *testing.T) {
 	o.SessionID = "s"
 	o.Account = "another"
 	get("empty")
-	o.Source, o.Account = "mix", ""
+	o.Source, o.Account, o.SessionID = "mix", "", "朋友"
+	get("ambiguous")
+	if _, err := x.db.Exec(`insert into session(source,account,session_id,name,type) values ('wechat','c','duplicate','朋友','private')`); err != nil {
+		t.Fatal(err)
+	}
 	get("scope")
 	o = InsightsOptions{Scope: "all"}
 	get("scope")

@@ -44,7 +44,7 @@ func (x *Index) Relationship(ctx context.Context, o InsightsOptions) (Relationsh
 	if err != nil {
 		return Relationship{}, err
 	}
-	if o.Scope != "session" || o.Source == "mix" {
+	if o.Scope != "session" {
 		return Relationship{Status: "scope"}, nil
 	}
 	loc, _ := o.location()
@@ -53,6 +53,18 @@ func (x *Index) Relationship(ctx context.Context, o InsightsOptions) (Relationsh
 		return Relationship{}, err
 	}
 	defer tx.Rollback()
+	// 默认会话列表即使只有一个来源也使用融合名。仅当名称唯一时恢复真实身份。
+	if o.Source == "mix" {
+		var count int
+		err = tx.QueryRowContext(ctx, `select count(*),coalesce(min(source),''),coalesce(min(account),''),coalesce(min(session_id),'')
+			from session where `+mixedSessionMatch, o.SessionID).Scan(&count, &o.Source, &o.Account, &o.SessionID)
+		if err != nil {
+			return Relationship{}, err
+		}
+		if count != 1 {
+			return Relationship{Status: "scope"}, nil
+		}
+	}
 	var typ model.SessionType
 	err = tx.QueryRowContext(ctx, `select coalesce(type,'') from session where source=? and account=? and session_id=?`, o.Source, o.Account, o.SessionID).Scan(&typ)
 	if errors.Is(err, sql.ErrNoRows) {

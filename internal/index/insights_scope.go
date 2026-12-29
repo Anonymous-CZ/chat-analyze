@@ -45,6 +45,8 @@ func (o InsightsOptions) Validate() error {
 	return nil
 }
 
+const mixedSessionMatch = "coalesce(nullif(remark,''),nullif(name,''),session_id)=?"
+
 // insightsWhere 供各消息查询共用。绑定参数，限定 m 别名，不把展示名当真实会话 ID。
 func (x *Index) insightsWhere(o InsightsOptions) (string, []any, error) {
 	if err := o.Validate(); err != nil {
@@ -62,7 +64,7 @@ func (x *Index) insightsWhere(o InsightsOptions) (string, []any, error) {
 	if o.Scope == "session" {
 		if o.Source == "mix" {
 			add(`(m.source,m.account,m.session_id) in (select source,account,session_id from session
-				where coalesce(nullif(remark,''),nullif(name,''),session_id)=?)`, o.SessionID)
+				where `+mixedSessionMatch+`)`, o.SessionID)
 		} else {
 			add("m.session_id=?", o.SessionID)
 		}
