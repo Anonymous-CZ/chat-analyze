@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { movePeriod, summarize, type Footprint } from "../lib/footprint";
 import { useApp } from "../lib/state";
 import { useTheme } from "../lib/theme";
+import { TimeSpentView } from "../components/time-spent-view";
 
 const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 type Period = { year: number; month: number };
@@ -16,6 +17,7 @@ export function FootprintRoute() {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const params = { source, account, timezone };
   const [chosen, setPeriod] = useState<Period | null>(null);
+  const [tab, setTab] = useState("关于我");
   const query = useQuery({
     queryKey: ["insights", "footprint", params],
     queryFn: ({ signal }) => api.footprint(params, signal),
@@ -32,12 +34,16 @@ export function FootprintRoute() {
     <section className="mx-auto grid w-full min-w-0 grid-cols-1 gap-4 px-3 py-4 sm:px-6 2xl:px-8" aria-label="足迹">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="足迹视图" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-small">
-          <button type="button" aria-current="page" className="border-b-2 border-accent px-1 py-2 font-semibold text-accent-hover">关于我</button>
-          {["时间投入", "关系变化"].map((name) => (
-            <button key={name} type="button" disabled className="flex cursor-not-allowed items-center gap-1 text-secondary">
-              {name}<span className="rounded bg-inset px-1 py-0.5 text-micro">待实现</span>
+          {["关于我", "时间投入"].map((name) => (
+            <button key={name} type="button" aria-current={tab === name ? "page" : undefined}
+              className="border-b-2 border-transparent px-1 py-2 text-secondary hover:text-primary aria-[current=page]:border-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-hover"
+              onClick={() => setTab(name)}>
+              {name}
             </button>
           ))}
+          <button type="button" disabled className="flex cursor-not-allowed items-center gap-1 text-secondary">
+            关系变化<span className="rounded bg-inset px-1 py-0.5 text-micro">待实现</span>
+          </button>
         </nav>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex gap-1 rounded-md border border-line bg-panel p-1">
@@ -78,6 +84,8 @@ export function FootprintRoute() {
       ) : !latest ? (
         <div className="py-16"><EmptyState title="没有可确认的本人消息"
           desc="当前来源或账号没有带本人标记的有效消息，请切换筛选或检查导入记录。" /></div>
+      ) : tab === "时间投入" ? (
+        <TimeSpentView footprint={query.data} params={params} year={year} month={month} />
       ) : <AboutMe data={query.data} year={year} month={month} timezone={timezone} />}
     </section>
   );

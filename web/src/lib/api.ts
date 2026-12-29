@@ -113,6 +113,9 @@ export const api = {
   footprint: (params: { source?: string; account?: string; timezone: string }, signal: AbortSignal) =>
     getJSON<import("./footprint").Footprint>(`/api/insights/footprint?${qs({ ...params, scope: "all" })}`, signal),
 
+  footprintTime: (params: { source?: string; account?: string; timezone: string }, signal: AbortSignal) =>
+    getJSON<import("./time-spent").TimeSpent>(`/api/insights/footprint/time?${qs({ ...params, scope: "all" })}`, signal),
+
   sync: (rebuild = false) =>
     fetch(`/api/sync${rebuild ? "?rebuild=1" : ""}`, { method: "POST" }).then(
       async (r) => {
