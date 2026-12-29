@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, Clock3, Flame, TrendingUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { pad, sourceLabel } from "../lib/format";
+import { dayKey, pad, sourceLabel } from "../lib/format";
 import { useTheme } from "../lib/theme";
 import { chartTooltip, chartTokens, EChart, type ChartOption } from "./echart";
 import { calendarYear } from "./insights-calendar";
@@ -28,6 +28,7 @@ interface InsightData {
   dailyAverage: number;
   longestStreak: number;
   daily: Record<string, number>;
+  dailyByKind: Record<string, Record<string, number>>;
   dailySenders: Record<string, DaySender[]>;
   hours: number[];
   kinds: Record<string, number>;
@@ -91,7 +92,7 @@ export function Insights({ params }: { params: Params }) {
   const labels = new Map(meta.data?.kinds.map((k) => [k.kind, k.label]));
   const kinds = Object.entries(data.kinds)
     .sort((a, b) => b[1] - a[1])
-    .map(([kind, messages]) => ({ name: labels.get(kind) ?? kind, messages }));
+    .map(([kind, messages]) => ({ kind, name: labels.get(kind) ?? kind, messages }));
   const platforms = Object.entries(data.sources)
     .sort((a, b) => b[1] - a[1])
     .map(([source, messages]) => ({ name: sourceLabel(source), messages }));
@@ -99,6 +100,7 @@ export function Insights({ params }: { params: Params }) {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
       <Summary key={JSON.stringify(params)} data={data} />
+      <DailyTrend key={JSON.stringify(params)} data={data} params={params} kinds={kinds} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] gap-4">
         <Breakdown title="消息类型分布" rows={kinds} total={data.messages} />
         <HourChart hours={data.hours} />
@@ -130,6 +132,86 @@ export function Insights({ params }: { params: Params }) {
         />
       )}
     </div>
+  );
+}
+
+function DailyTrend({ data, params, kinds }: {
+  data: InsightData;
+  params: Params;
+  kinds: (Rank & { kind: string })[];
+}) {
+  const { resolved } = useTheme();
+  const [kind, setKind] = useState("");
+  const counts = kind ? data.dailyByKind[kind] : data.daily;
+  const dates = useMemo(() => {
+    // 范围端点按浏览器本地日历取值，日期键按 UTC 递增，避免夏令时跳日。
+    const active = Object.keys(data.daily).sort();
+    const localDay = (ms: number) => dayKey(new Date(ms).toISOString());
+    const first = params.from ? localDay(Number(params.from)) : active[0];
+    const last = params.to ? localDay(Number(params.to)) : active[active.length - 1];
+    const start = Date.parse(first);
+    return Array.from({ length: (Date.parse(last) - start) / 86400000 + 1 }, (_, i) =>
+      new Date(start + i * 86400000).toISOString().slice(0, 10)
+    );
+  }, [data.daily, params.from, params.to]);
+  const option = useMemo<ChartOption>(() => {
+    const t = chartTokens();
+    const single = dates.length === 1;
+    return {
+      animation: false,
+      grid: { top: 18, left: 8, right: 32, bottom: single ? 8 : 64, containLabel: true },
+      tooltip: {
+        ...chartTooltip(t),
+        trigger: "axis",
+        confine: true,
+        valueFormatter: (v: number) => `${number.format(v)} 条`,
+      },
+      xAxis: {
+        type: "category",
+        data: dates,
+        boundaryGap: single,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: t.border } },
+        axisLabel: { color: t.secondary, hideOverlap: true, fontSize: 11 },
+      },
+      yAxis: {
+        type: "value", min: 0, minInterval: 1,
+        axisLabel: { color: t.secondary },
+        splitLine: { lineStyle: { color: t.border, type: "dashed" } },
+      },
+      dataZoom: single ? [] : [{
+        type: "slider", xAxisIndex: 0, bottom: 10, height: 32, minValueSpan: 1,
+        showDataShadow: true, brushSelect: false,
+        borderColor: t.border, fillerColor: t.accentArea,
+        handleStyle: { color: t.panel, borderColor: t.accent },
+        textStyle: { color: t.secondary },
+        dataBackground: { lineStyle: { color: t.secondary }, areaStyle: { color: t.border } },
+        selectedDataBackground: { lineStyle: { color: t.accent }, areaStyle: { color: t.accentSoft } },
+      }],
+      series: [{
+        name: "消息数", type: "line",
+        data: dates.map((date) => counts[date] ?? 0),
+        symbol: "circle", symbolSize: 6, showSymbol: dates.length <= 31,
+        itemStyle: { color: t.accent },
+        areaStyle: { color: {
+          type: "linear", x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [{ offset: 0, color: t.accentSoft }, { offset: 1, color: t.accentArea }],
+        } },
+      }],
+    };
+  }, [counts, dates, resolved]);
+  return (
+    <Panel className="min-w-0 p-4 sm:p-6">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-subhead">每日消息趋势</h3>
+        <Select aria-label="趋势消息类型" className="h-8 w-auto text-small" value={kind}
+          onChange={(e) => setKind(e.target.value)}>
+          <option value="">全部类型</option>
+          {kinds.map((k) => <option key={k.kind} value={k.kind}>{k.name}</option>)}
+        </Select>
+      </div>
+      <EChart className="h-64 sm:h-80" option={option} />
+    </Panel>
   );
 }
 

@@ -40,6 +40,10 @@ func TestInsightsScopes(t *testing.T) {
 	if len(a.DailySenders["2025-12-31"]) != 1 || a.DailySenders["2025-12-31"][0].Name != "我" || len(a.DailySenders["2026-01-01"]) != 1 || a.DailySenders["2026-01-02"][0].Name != "张三" || a.DailySenders["2026-01-04"][0].Name != "他人" {
 		t.Fatalf("日历发送者 %+v", a.DailySenders)
 	}
+	if a.DailyByKind["image"]["2026-01-01"] != 1 || a.DailyByKind["text"]["2026-01-01"] != 0 ||
+		a.DailyByKind["text"]["2026-01-02"] != 1 || a.DailyByKind["system"]["2026-01-02"] != 1 {
+		t.Fatalf("跨日与同一时段的消息类型统计错误 %+v", a.DailyByKind)
+	}
 	o.Scope, o.Source, o.SessionID = "session", "mix", "同学"
 	m, err := x.Insights(ctx, o)
 	if err != nil || m.Messages != 4 || m.Sessions != 2 || m.SelfMessages != 1 || m.SessionType != "group" || len(m.Senders) != 3 {
@@ -54,6 +58,9 @@ func TestInsightsScopes(t *testing.T) {
 	}
 	o.Source, o.Account, o.SessionID, o.From, o.To = "wechat", "a", "s", start+1, start+1
 	p, err := x.Insights(ctx, o)
+	if p.DailyByKind["image"]["2026-01-01"] != 1 || len(p.DailyByKind) != 1 {
+		t.Fatalf("单会话时间范围 %+v", p.DailyByKind)
+	}
 	if err != nil || p.Messages != 1 || p.SpanDays != 1 || p.DailyAverage != 1 || p.SessionType != "private" || p.FirstAt != start+1 || p.LastAt != start+1 {
 		t.Fatalf("单日 %+v %v", p, err)
 	}

@@ -33,6 +33,7 @@ type Insights struct {
 	DailyAverage  float64                    `json:"dailyAverage"`
 	LongestStreak int                        `json:"longestStreak"`
 	Daily         map[string]int             `json:"daily"`
+	DailyByKind   map[string]map[string]int  `json:"dailyByKind"`
 	DailySenders  map[string][]InsightSender `json:"dailySenders"`
 	Hours         [24]int                    `json:"hours"`
 	Kinds         map[string]int             `json:"kinds"`
@@ -118,19 +119,26 @@ func (x *Index) Insights(ctx context.Context, o InsightsOptions) (Insights, erro
 	// 按 UTC 时间桶压缩后再在 Go 中转换时区，避免传输每条消息。桶宽由区间内的
 	// 时区偏移和夏令时切换点决定，保证桶不会跨本地小时边界。
 	width := insightBucketMillis(out.FirstAt, out.LastAt, loc)
-	dailyRows, err := tx.QueryContext(ctx, `select min(m.sent_at),count(*) from msg m where `+where+` group by m.sent_at/?`, append(args, width)...)
+	out.DailyByKind = make(map[string]map[string]int, len(out.Kinds))
+	dailyRows, err := tx.QueryContext(ctx, `select min(m.sent_at),m.kind,count(*) from msg m where `+where+` group by m.sent_at/?,m.kind`, append(args, width)...)
 	if err != nil {
 		return out, err
 	}
 	for dailyRows.Next() {
 		var at int64
 		var count int
-		if err := dailyRows.Scan(&at, &count); err != nil {
+		var kind string
+		if err := dailyRows.Scan(&at, &kind, &count); err != nil {
 			_ = dailyRows.Close()
 			return out, err
 		}
 		t := time.UnixMilli(at).In(loc)
-		out.Daily[t.Format(time.DateOnly)] += count
+		day := t.Format(time.DateOnly)
+		out.Daily[day] += count
+		if out.DailyByKind[kind] == nil {
+			out.DailyByKind[kind] = make(map[string]int)
+		}
+		out.DailyByKind[kind][day] += count
 		out.Hours[t.Hour()] += count
 	}
 	if err := dailyRows.Err(); err != nil {

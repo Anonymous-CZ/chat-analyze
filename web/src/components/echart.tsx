@@ -1,11 +1,10 @@
 import { init, use, type EChartsCoreOption } from "echarts/core";
-import { BarChart, PieChart } from "echarts/charts";
-import { GridComponent, TooltipComponent } from "echarts/components";
+import { BarChart, LineChart, PieChart } from "echarts/charts";
+import { DataZoomSliderComponent, GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
 
-// 按需注册：只带柱状图、饼图和提示框，避免把 ECharts 全量打进包里。
-use([BarChart, PieChart, GridComponent, TooltipComponent, CanvasRenderer]);
+use([BarChart, PieChart, LineChart, DataZoomSliderComponent, GridComponent, TooltipComponent, CanvasRenderer]);
 
 export type ChartOption = EChartsCoreOption;
 
