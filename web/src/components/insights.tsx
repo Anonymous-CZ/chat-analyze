@@ -7,6 +7,8 @@ import { useTheme } from "../lib/theme";
 import { chartTooltip, chartTokens, EChart, type ChartOption } from "./echart";
 import { calendarYear } from "./insights-calendar";
 import { Relationship } from "./relationship";
+import { Journey } from "./journey";
+import type { JourneyData } from "../lib/journey";
 import { Button, EmptyState, Panel, Select, Spinner } from "./ui";
 
 type Params = Record<string, string | number | undefined>;
@@ -61,6 +63,12 @@ function share(count: number, total: number) {
 export function Insights({ params }: { params: Params }) {
   const [tab, setTab] = useState("总览");
   const relation = tab === "关系";
+  const journey = useQuery({
+    queryKey: ["journey", params],
+    queryFn: ({ signal }) => loadInsights<JourneyData>(params, signal, "/api/insights/journey"),
+    enabled: tab === "历程",
+    retry: false,
+  });
   const query = useQuery({
     queryKey: ["relationship", params],
     queryFn: ({ signal }) => loadInsights<import("../lib/relationship").RelationshipData>(
@@ -72,14 +80,21 @@ export function Insights({ params }: { params: Params }) {
   return (
     <>
       <nav aria-label="洞察视图" className="mb-4 flex gap-5 border-b border-line">
-        {["总览", "关系"].map((name) => (
+        {["总览", "关系", "历程"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
             className="border-b-2 border-transparent px-2 pb-2 text-body font-medium text-secondary hover:text-primary aria-pressed:border-accent aria-pressed:text-accent-hover">
             {name}
           </button>
         ))}
       </nav>
-      {!relation ? <Overview params={params} /> : query.isError ? (
+      {tab === "历程" ? (
+        journey.isError ? (
+          <EmptyState title="无法加载历程" desc={journey.error.message}
+            action={<Button onClick={() => journey.refetch()}>重试</Button>} />
+        ) : journey.data ? (
+          <Journey key={JSON.stringify(params)} data={journey.data} from={Number(params.from)} to={Number(params.to)} />
+        ) : <div className="flex justify-center gap-2 py-16" role="status"><Spinner /> 正在整理历程…</div>
+      ) : !relation ? <Overview params={params} /> : query.isError ? (
         <EmptyState title="无法加载关系统计" desc={query.error.message}
           action={<Button onClick={() => query.refetch()}>重试</Button>} />
       ) : query.data ? <Relationship data={query.data} /> : (
