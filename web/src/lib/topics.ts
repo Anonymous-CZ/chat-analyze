@@ -1,4 +1,5 @@
 import type { Identity } from "./type-stats";
+import type { LanguageCounts } from "./language";
 
 export type Term = {
   word: string;
@@ -9,7 +10,7 @@ export type Term = {
 };
 export type Topics = {
   messages: number;
-  members: (Identity & { messages: number })[];
+  members: (Identity & LanguageCounts & { messages: number })[];
   terms: Term[];
 };
 export type TopicHit = {

@@ -11,6 +11,7 @@ import { Journey } from "./journey";
 import { TypesView } from "./types-view";
 import { TimeView } from "./time-view";
 import { TopicsView } from "./topics-view";
+import { LanguageView } from "./language-view";
 import type { Topics, TopicHit } from "../lib/topics";
 import type { TimeStats } from "../lib/time-stats";
 import type { TypeStats } from "../lib/type-stats";
@@ -72,7 +73,7 @@ export function Insights({ params }: { params: Params }) {
   const topics = useQuery({
     queryKey: ["insights", "topics", params],
     queryFn: ({ signal }) => loadInsights<Topics>(params, signal, "/api/insights/topics"),
-    enabled: tab === "话题",
+    enabled: tab === "话题" || tab === "语言偏好",
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -107,17 +108,19 @@ export function Insights({ params }: { params: Params }) {
   return (
     <>
       <nav aria-label="洞察视图" className="mb-4 flex flex-wrap gap-x-5 gap-y-2 border-b border-line">
-        {["总览", "关系", "历程", "类型", "时间", "话题"].map((name) => (
+        {["总览", "关系", "历程", "类型", "时间", "话题", "语言偏好"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
             className="border-b-2 border-transparent px-2 pb-2 text-body font-medium text-secondary hover:text-primary aria-pressed:border-accent aria-pressed:text-accent-hover">
             {name}
           </button>
         ))}
       </nav>
-      {tab === "话题" ? (
+      {tab === "话题" || tab === "语言偏好" ? (
         topics.isError ? (
-          <EmptyState title="无法加载话题统计" desc={topics.error.message}
+          <EmptyState title={tab === "话题" ? "无法加载话题统计" : "无法加载语言偏好"} desc={topics.error.message}
             action={<Button onClick={() => topics.refetch()}>重试</Button>} />
+        ) : topics.data && tab === "语言偏好" ? (
+          <LanguageView key={JSON.stringify(params)} data={topics.data} />
         ) : topics.data ? (
           <TopicsView key={JSON.stringify(params)} data={topics.data} scope={params}
             read={(word, member, signal) => loadInsights<TopicHit[]>({
