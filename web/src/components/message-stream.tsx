@@ -132,9 +132,11 @@ export function MessageStream() {
         <div className={cn("flex h-full flex-col", tab !== "messages" && "invisible")} inert={tab !== "messages"}>
           {anchorId ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line bg-accent/5 px-2 py-1 text-small text-secondary">
-              <Button variant="ghost" size="sm" onClick={() => anchor?.local ? setTab("search") : setSearchOpen(true)}>
-                <ArrowLeft className="h-3.5 w-3.5" />返回检索结果
-              </Button>
+              {!anchor?.fromTopic && (
+                <Button variant="ghost" size="sm" onClick={() => anchor?.local ? setTab("search") : setSearchOpen(true)}>
+                  <ArrowLeft className="h-3.5 w-3.5" />返回检索结果
+                </Button>
+              )}
               <span className="max-w-[40%] truncate" title={anchor?.account}>{anchor?.account}</span>
               <Button variant="ghost" size="sm" onClick={() => setAnchor(null)}>
                 <ArrowDown className="h-3.5 w-3.5" />回到最新消息

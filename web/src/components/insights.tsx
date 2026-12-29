@@ -10,6 +10,8 @@ import { Relationship } from "./relationship";
 import { Journey } from "./journey";
 import { TypesView } from "./types-view";
 import { TimeView } from "./time-view";
+import { TopicsView } from "./topics-view";
+import type { Topics, TopicHit } from "../lib/topics";
 import type { TimeStats } from "../lib/time-stats";
 import type { TypeStats } from "../lib/type-stats";
 import type { JourneyData } from "../lib/journey";
@@ -67,6 +69,13 @@ function share(count: number, total: number) {
 export function Insights({ params }: { params: Params }) {
   const [tab, setTab] = useState("总览");
   const relation = tab === "关系";
+  const topics = useQuery({
+    queryKey: ["insights", "topics", params],
+    queryFn: ({ signal }) => loadInsights<Topics>(params, signal, "/api/insights/topics"),
+    enabled: tab === "话题",
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const time = useQuery({
     queryKey: ["insights", "time", params],
     queryFn: ({ signal }) => loadInsights<TimeStats>(params, signal, "/api/insights/time"),
@@ -98,14 +107,25 @@ export function Insights({ params }: { params: Params }) {
   return (
     <>
       <nav aria-label="洞察视图" className="mb-4 flex flex-wrap gap-x-5 gap-y-2 border-b border-line">
-        {["总览", "关系", "历程", "类型", "时间"].map((name) => (
+        {["总览", "关系", "历程", "类型", "时间", "话题"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
             className="border-b-2 border-transparent px-2 pb-2 text-body font-medium text-secondary hover:text-primary aria-pressed:border-accent aria-pressed:text-accent-hover">
             {name}
           </button>
         ))}
       </nav>
-      {tab === "时间" ? (
+      {tab === "话题" ? (
+        topics.isError ? (
+          <EmptyState title="无法加载话题统计" desc={topics.error.message}
+            action={<Button onClick={() => topics.refetch()}>重试</Button>} />
+        ) : topics.data ? (
+          <TopicsView key={JSON.stringify(params)} data={topics.data} scope={params}
+            read={(word, member, signal) => loadInsights<TopicHit[]>({
+              ...params, word, memberSource: member?.source, memberAccount: member?.account,
+              sender: member?.sender, self: member?.self ? 1 : undefined,
+            }, signal, "/api/insights/topics/messages")} />
+        ) : <div className="flex justify-center gap-2 py-16" role="status"><Spinner /> 正在本地统计词频…</div>
+      ) : tab === "时间" ? (
         time.isError ? (
           <EmptyState title="无法加载时间统计" desc={time.error.message}
             action={<Button onClick={() => time.refetch()}>重试</Button>} />

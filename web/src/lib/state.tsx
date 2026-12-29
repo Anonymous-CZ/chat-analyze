@@ -20,7 +20,7 @@ function parseHash(): Route {
 }
 
 type ChatTab = "messages" | "search" | "insights" | "ai";
-type Anchor = Pick<Message, "id" | "source" | "account" | "sessionId"> & { local: boolean };
+type Anchor = Pick<Message, "id" | "source" | "account" | "sessionId"> & { local: boolean; fromTopic?: boolean };
 
 interface AppState {
   tab: ChatTab;
