@@ -36,7 +36,12 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 			*dest = n
 		}
 	}
-	result, err := s.svc.Index().Insights(r.Context(), o)
+	var result any
+	if r.URL.Path == "/api/insights/relationship" {
+		result, err = s.svc.Index().Relationship(r.Context(), o)
+	} else {
+		result, err = s.svc.Index().Insights(r.Context(), o)
+	}
 	if errors.Is(err, index.ErrInvalidInsights) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
