@@ -17,8 +17,9 @@ export interface StreamOptions {
 export async function analyzeStream(
   body: Record<string, unknown>,
   opts: StreamOptions,
+  endpoint: "/api/ai/analyze" | "/api/personas/chat" = "/api/ai/analyze",
 ): Promise<void> {
-  const resp = await fetch("/api/ai/analyze", {
+  const resp = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(body),
@@ -27,6 +28,12 @@ export async function analyzeStream(
 
   if (!resp.ok || !resp.body) {
     const text = await resp.text();
+    if (endpoint === "/api/personas/chat") {
+      let message = "对话请求失败";
+      try { message = JSON.parse(text).error || message; } catch { /* Non-JSON error page */ }
+      opts.onEvent({ type: "error", text: message });
+      return;
+    }
     console.error("分析请求失败", resp.status, text);
     opts.onEvent({ type: "error", text: `分析请求失败（${resp.status}）` });
     return;

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { History, Plus } from "lucide-react";
+import { PersonaChat } from "../components/persona-chat";
 import { useState } from "react";
 import { Button, EmptyState, Input, Panel, Select, Spinner } from "../components/ui";
 import { api } from "../lib/api";
@@ -18,6 +19,7 @@ const identity = (s: Scope) => sourceLabel(s.source) + " · " + s.account;
 export function PersonasRoute() {
   const cards = useQuery({ queryKey: ["personas"], queryFn: api.personas, retry: false });
   const [editor, setEditor] = useState<Card | "new" | null>(null);
+  const [chat, setChat] = useState<Card>();
   const [remove, setRemove] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,12 +37,13 @@ export function PersonasRoute() {
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
+  if (chat) return <PersonaChat card={chat} back={() => { setChat(undefined); void cards.refetch(); }} />;
   return <section aria-label="时光人物" className="mx-auto grid max-w-6xl grid-cols-1 gap-5 px-3 py-5 sm:px-6">
     <Panel className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-br from-accent/10 via-panel to-info/10 p-5 sm:p-8">
       <div className="min-w-0">
         <div className="mb-2 flex items-center gap-2 text-small text-accent-hover"><History size={17} />历史的我 · AI 模拟</div>
         <h1 className="text-2xl font-semibold">{editor ? editor === "new" ? "新建时光人物" : "管理资料卡" : "时光人物"}</h1>
-        <p className="mt-2 text-small text-secondary">从一个账号的本人发言整理时期档案。仅在本机统计，不调用模型或上传聊天。</p>
+        <p className="mt-2 text-small text-secondary">资料卡仅在本机生成。单聊每次发送前可核对模型和内容。</p>
       </div>
       {!editor && <Button variant="primary" disabled={!cards.data || busy} onClick={() => { setRemove(""); setEditor("new"); }}>
         <Plus size={16} />新建人物</Button>}
@@ -59,7 +62,8 @@ export function PersonasRoute() {
                   <p className="text-small text-accent-hover">{card.scope.start} 至 {card.scope.end} · AI 模拟</p>
                   <h2 className="mt-1 break-all text-title">{card.name}</h2>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" disabled={busy} onClick={() => { setRemove(""); setChat(card); window.scrollTo(0,0); }}>一对一对话</Button>
                   <Button disabled={busy} onClick={() => { setRemove(""); setEditor(card); window.scrollTo(0,0); }}>编辑与重建</Button>
                   <Button disabled={busy} variant="ghost" onClick={() => setRemove(card.id)}>删除</Button>
                 </div>
@@ -67,7 +71,7 @@ export function PersonasRoute() {
               <Coverage card={card} />
               <p className="whitespace-pre-wrap break-all">{card.notes.phrases || card.notes.words || card.notes.style || "未填写表达资料"}</p>
               {remove === card.id && <div className="flex flex-wrap items-center gap-2 text-small">
-                仅删除这张资料卡，原始聊天会保留。
+                删除这张资料卡和对应单聊记录，原始归档会保留。
                 <Button disabled={busy} onClick={() => erase(card)}>确认删除</Button>
                 <Button disabled={busy} variant="ghost" onClick={() => setRemove("")}>取消</Button>
                 {error && <span role="alert">{error}</span>}
