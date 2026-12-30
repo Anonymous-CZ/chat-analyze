@@ -46,6 +46,10 @@ func (s *Server) previewPersona(r *http.Request, scope index.PersonaScope) (inde
 
 // Store only reviewed fields, coverage and exclusion keys outside the original archives.
 func writePersonas(path string, cards []personaCard) error {
+	return writeLocalJSON(path, cards)
+}
+
+func writeLocalJSON(path string, cards any) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".personas-*")
 	if err != nil {
 		return err
@@ -120,10 +124,18 @@ func (s *Server) handlePersonas(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "资料卡已变更，请刷新后再试")
 		return
 	}
+	if s.personaBusy[c.ID] {
+		writeError(w, 409, "对话进行中，请先停止生成")
+		return
+	}
 	switch req.Action {
 	case "delete":
 		if pos < 0 {
 			writeError(w, 400, "未指定资料卡")
+			return
+		}
+		if err := s.removePersonaChat(c.ID); err != nil {
+			writeError(w, 500, "无法删除本地对话")
 			return
 		}
 		cards = append(cards[:pos], cards[pos+1:]...)

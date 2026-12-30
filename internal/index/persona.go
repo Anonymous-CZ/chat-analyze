@@ -68,6 +68,32 @@ func rankedTerms(counts map[string]int, threshold, limit int) string {
 	return strings.Join(labels, "、")
 }
 
+// RelatedSamples 只在已核对的样本中按不同非停用词的交集排序，同分保留时间顺序。
+func (p PersonaPreview) RelatedSamples(question string) []PersonaSample {
+	terms := map[string]bool{}
+	topicTokens(question, func(w string) {
+		if !topicLexicon[w].Stop && utf8.RuneCountInString(w) >= 2 {
+			terms[w] = true
+		}
+	})
+	scores := map[string]int{}
+	var hits []PersonaSample
+	for _, sample := range p.Samples {
+		seen := map[string]bool{}
+		topicTokens(sample.Text, func(w string) {
+			if terms[w] {
+				seen[w] = true
+			}
+		})
+		if len(seen) > 0 {
+			scores[sample.Key] = len(seen)
+			hits = append(hits, sample)
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return scores[hits[i].Key] > scores[hits[j].Key] })
+	return hits[:min(2, len(hits))]
+}
+
 // PersonaPreview uses an explicit archive identity and a fixed candidate window.
 // Exclusions never pull in unreviewed rows from outside that window.
 func (x *Index) PersonaPreview(ctx context.Context, s PersonaScope, uid string) (PersonaPreview, error) {

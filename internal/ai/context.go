@@ -64,6 +64,17 @@ type Context struct {
 	SessionName string
 }
 
+// ContextBudget 按中文字符粗估上下文容量，留 40% 给输出与提示词。
+func ContextBudget(budget, window int) int {
+	if budget <= 0 {
+		budget = 60000
+	}
+	if chars := int(float64(window) * 0.6 * 1.5); chars > 0 && chars < budget {
+		return chars
+	}
+	return budget
+}
+
 // BuildContext 从索引里取出消息并摊平成一段可发送的文本。
 //
 // 裁剪策略：从最新消息往回累计，超出预算就停。聊天分析的价值集中在最近的内容，
@@ -90,17 +101,7 @@ func BuildContext(idx *index.Index, o ContextOptions) (Context, error) {
 		return out, fmt.Errorf("所选时间范围内没有消息")
 	}
 
-	budget := o.BudgetChars
-	if budget <= 0 {
-		budget = 60000
-	}
-	if o.ModelWindow > 0 {
-		// 粗略换算：中文 1 字符 ≈ 1 token 的 1/1.5，留 40% 给输出与提示词。
-		windowChars := int(float64(o.ModelWindow) * 0.6 * 1.5)
-		if windowChars > 0 && windowChars < budget {
-			budget = windowChars
-		}
-	}
+	budget := ContextBudget(o.BudgetChars, o.ModelWindow)
 
 	// 从后往前挑选，直到预算用尽。
 	var picked []piece

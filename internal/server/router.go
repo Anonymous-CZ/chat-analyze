@@ -18,10 +18,12 @@ import (
 
 // Server 组装路由。
 type Server struct {
-	personaMu sync.Mutex
-	svc       *app.Service
-	mux       *http.ServeMux
-	log       *log.Logger
+	personaMu      sync.Mutex
+	personaTickets map[string]chatTicket
+	personaBusy    map[string]bool
+	svc            *app.Service
+	mux            *http.ServeMux
+	log            *log.Logger
 }
 
 // New 构造 HTTP 服务。
@@ -48,6 +50,7 @@ func (s *Server) routes() {
 
 	route("/api/meta", s.handleMeta, http.MethodGet)
 	route("/api/personas", s.handlePersonas, http.MethodGet, http.MethodPost)
+	route("/api/personas/chat", s.handlePersonaChat, http.MethodPost)
 	route("/api/health", s.handleHealth, http.MethodGet)
 	route("/api/accounts", s.handleAccounts, http.MethodGet)
 	route("/api/sessions", s.handleSessions, http.MethodGet)

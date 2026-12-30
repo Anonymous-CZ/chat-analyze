@@ -69,9 +69,10 @@ type Reply struct {
 // 所有云端服务（DeepSeek、Moonshot、SenseNova…）与本地服务（Ollama、LM Studio）
 // 都走这一个实现，不为每家写适配器。
 type Client struct {
-	BaseURL string
-	APIKey  string
-	Model   string
+	SingleAttempt bool
+	BaseURL       string
+	APIKey        string
+	Model         string
 	// Reasoning 为 low / medium / high 时透传给支持该字段的服务商。
 	Reasoning string
 	HTTP      *http.Client
@@ -159,7 +160,7 @@ func (c *Client) Stream(ctx context.Context, msgs []Message, tools []Tool, onTex
 
 		// 429 是限流、5xx 是供应商引擎临时不可用：都值得等一会儿重试。
 		// 深度检索一次分析会连发多个请求，直接报错等于让用户白等半程。
-		if retryableStatus(resp.StatusCode) && attempt < maxRateLimitRetries {
+		if !c.SingleAttempt && retryableStatus(resp.StatusCode) && attempt < maxRateLimitRetries {
 			delay := retryAfter(resp, 3*time.Second)
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 			resp.Body.Close()
