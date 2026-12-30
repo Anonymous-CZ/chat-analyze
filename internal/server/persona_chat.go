@@ -286,21 +286,39 @@ func (s *Server) handlePersonaChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "预览已过期或内容变更，请重新确认")
 		return
 	}
+	client, err := s.personaClient(m)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	s.streamPersona(w, r, client, req, turns, plan)
+}
+
+func (s *Server) personaClient(m ai.Model) (*ai.Client, error) {
+	var err error
 	key := ""
 	if m.APIKeyEnc != "" {
-		key, err = store.APIKey(m)
+		key, err = s.svc.Assistant().Store().APIKey(m)
 		if err != nil {
-			writeError(w, 400, "无法读取模型密钥，请检查设置")
-			return
+			return nil, errors.New("无法读取模型密钥，请检查设置")
 		}
 	}
 	client := ai.NewClient(m, key)
 	client.SingleAttempt = true
 	client.HTTP.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("禁止转发") }
-	s.streamPersona(w, r, client, req, turns, plan)
+	return client, nil
 }
 
 func (s *Server) streamPersona(w http.ResponseWriter, r *http.Request, client *ai.Client, req chatRequest, turns []chatTurn, plan chatPlan) {
+	s.streamRole(w, r, client, req.Model, personaInstruction, plan.Payload, func(answer string) error {
+		turn := chatTurn{Question: req.Question, Answer: answer, At: time.Now().UTC().Format(time.RFC3339Nano), Version: req.Version, Model: req.Model, Provider: plan.Provider, Quotes: req.Quotes, Evidence: plan.Evidence}
+		s.personaMu.Lock()
+		defer s.personaMu.Unlock()
+		return writeLocalJSON(s.chatPath(req.ID), append(turns, turn))
+	})
+}
+
+func (s *Server) streamRole(w http.ResponseWriter, r *http.Request, client *ai.Client, model, instruction, payload string, save func(string) error) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, 500, "无法建立流式连接")
@@ -319,9 +337,9 @@ func (s *Server) streamPersona(w http.ResponseWriter, r *http.Request, client *a
 		flusher.Flush()
 	}
 	emit("start", "")
-	messages := []ai.Message{{Role: "system", Content: personaInstruction}, {Role: "user", Content: plan.Payload}}
+	messages := []ai.Message{{Role: "system", Content: instruction}, {Role: "user", Content: payload}}
 	var answer strings.Builder
-	err := s.svc.Assistant().Store().WaitTurn(ctx, req.Model)
+	err := s.svc.Assistant().Store().WaitTurn(ctx, model)
 	if err == nil {
 		_, err = client.Stream(ctx, messages, nil, func(text string) {
 			if answer.Len()+len(text) > 64000 {
@@ -349,11 +367,7 @@ func (s *Server) streamPersona(w http.ResponseWriter, r *http.Request, client *a
 		emit("error", "模型没有返回文字")
 		return
 	}
-	turn := chatTurn{Question: req.Question, Answer: answer.String(), At: time.Now().UTC().Format(time.RFC3339Nano), Version: req.Version, Model: req.Model, Provider: plan.Provider, Quotes: req.Quotes, Evidence: plan.Evidence}
-	s.personaMu.Lock()
-	err = writeLocalJSON(s.chatPath(req.ID), append(turns, turn))
-	s.personaMu.Unlock()
-	if err != nil {
+	if save(answer.String()) != nil {
 		emit("error", "回答未能保存到本地")
 		return
 	}
