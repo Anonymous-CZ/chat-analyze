@@ -17,7 +17,7 @@ export interface StreamOptions {
 export async function analyzeStream(
   body: Record<string, unknown>,
   opts: StreamOptions,
-  endpoint: "/api/ai/analyze" | "/api/personas/chat" | "/api/personas/tea" = "/api/ai/analyze",
+  endpoint: "/api/search/assist" | "/api/ai/analyze" | "/api/personas/chat" | "/api/personas/tea" = "/api/ai/analyze",
 ): Promise<void> {
   const resp = await fetch(endpoint, {
     method: "POST",

@@ -57,6 +57,7 @@ func (s *Server) routes() {
 	route("/api/group-filter", s.handleGroupFilter, http.MethodGet, http.MethodPost)
 	route("/api/sessions", s.handleSessions, http.MethodGet)
 	route("/api/messages", s.handleMessages, http.MethodGet)
+	route("/api/search/assist", s.handleSearchAssist, http.MethodPost)
 	route("/api/search", s.handleSearch, http.MethodGet)
 	route("/api/overview", s.handleOverview, http.MethodGet)
 	route("/api/insights", s.handleInsights, http.MethodGet)

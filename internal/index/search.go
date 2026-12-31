@@ -12,6 +12,7 @@ import (
 )
 
 type SearchOptions struct {
+	Alternatives                   []string // 每组内部 AND，组间 OR。仅由受限搜索工具传入。
 	Member                         *MemberIdentity
 	Order                          string
 	Analysis                       bool // 分析工具遵循统计口径，普通检索仍覆盖原始索引。
@@ -42,6 +43,19 @@ func (x *Index) searchSQL(o SearchOptions) (string, []any, error) {
 		return "", nil, err
 	}
 	match := FTSQuery(o.Query)
+	if len(o.Alternatives) > 0 {
+		if match == "" || len(o.Alternatives) > 4 {
+			return "", nil, ErrInvalidInsights
+		}
+		match = "(" + match + ")"
+		for _, alt := range o.Alternatives {
+			part := FTSQuery(alt)
+			if part == "" {
+				return "", nil, ErrInvalidInsights
+			}
+			match += " OR (" + part + ")"
+		}
+	}
 	if match == "" && (o.SessionID == "" || strings.TrimSpace(o.Query) != "") {
 		return "", nil, nil
 	}

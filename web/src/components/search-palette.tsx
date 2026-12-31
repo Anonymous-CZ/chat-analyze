@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { SearchAssist } from "./search-assist";
+import { Search, Sparkles } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { categories, searchFilters } from "../lib/session-search";
 import { memberKey } from "../lib/type-stats";
@@ -46,6 +47,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
   const searchOpen = inline ? tab === "search" && !!session : modalOpen;
   const source = session ? (session.source === "mix" ? "" : session.source) : platform;
   const account = session ? session.account : archive;
+  const [assist, setAssist] = useState(false);
   const [text, setText] = useState("");
   const [debounced, setDebounced] = useState("");
   const [kind, setKind] = useState("");
@@ -80,7 +82,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
   const q = useInfiniteQuery({
     // 离开或继续输入时立刻解除对旧请求的订阅，React Query 会取消 fetch。
     queryKey: ["search", "hits", ready ? query : null, source, account, session?.id, kind, from, to, sender, sort],
-    enabled: ready && searchOpen,
+    enabled: ready && searchOpen && !assist,
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.search(
@@ -118,18 +120,18 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
     results.current.scrollTop = restore.current;
     restore.current = null;
     pointerSelection.current = true;
-  }, [searchOpen, hits]);
+  }, [searchOpen, hits, assist]);
   const activeHit = hits[active];
   useEffect(() => {
     if (!searchOpen || !activeHit) return;
     if (!pointerSelection.current) selected.current?.scrollIntoView({ block: "nearest" });
     pointerSelection.current = false;
-  }, [searchOpen, activeHit]);
+  }, [searchOpen, activeHit, assist]);
   useEffect(() => {
     if (hits.length && active >= hits.length) setActive(hits.length - 1);
   }, [active, hits.length]);
 
-  if (!searchOpen) return null;
+  if (!searchOpen && !assist) return null;
 
   const jump = ({ message, sessionName }: Hit) => {
     // 使用命中的真实会话键。原文接口会补齐会话类型、备注和消息总数。
@@ -142,7 +144,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
       messages: 0,
       lastAt: message.sentAt,
     });
-    if (inline) restore.current = results.current?.scrollTop ?? 0;
+    if (inline && !assist) restore.current = results.current?.scrollTop ?? 0;
     const { id, source, account, sessionId } = message;
     setAnchor({ id, source, account, sessionId, local: inline });
     setTab("messages");
@@ -150,6 +152,11 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
     navigate("chat");
     setSearchOpen(false);
   };
+
+  if (session && assist) return (
+    <SearchAssist session={session} visible={searchOpen} back={() => setAssist(false)}
+      members={members.data ?? []} jump={jump} snippet={(message, terms) => <Snippet message={message} query={terms} />} />
+  );
 
   const content = (
     <div className={inline
@@ -185,6 +192,10 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
           className="h-full min-w-0 flex-1 border-0 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none"
         />
         {q.isFetching ? <Spinner /> : null}
+        {inline && <Button size="sm" variant="secondary" onClick={() => {
+          restore.current = results.current?.scrollTop ?? 0;
+          setAssist(true);
+        }}><Sparkles size={15} />AI 辅助搜索</Button>}
         {!inline && <button
           type="button"
           aria-label="关闭检索"
