@@ -20,7 +20,7 @@ const tabs = [
 
 // MessageStream 是中栏：按日期分组、自己右对齐、对方左对齐。
 export function MessageStream() {
-  const { current, setCurrent, source, account, tab, setTab, anchor, setAnchor, setSearchOpen } = useApp();
+  const { current, setCurrent, source, account, tab, setTab, anchor, setAnchor, openAnalysis, setSearchOpen } = useApp();
   const anchorId = anchor?.id;
   const sessionKey = JSON.stringify([current?.source, current?.account, current?.id]);
 
@@ -138,7 +138,13 @@ export function MessageStream() {
         <div className={cn("flex h-full flex-col", tab !== "messages" && "invisible")} inert={tab !== "messages"}>
           {anchorId ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line bg-accent/5 px-2 py-1 text-small text-secondary">
-              {!anchor?.fromTopic && (
+              {anchor?.fromDay ? (
+                <Button variant="ghost" size="sm" onClick={() => {
+                  if (anchor.fromDay === "all") openAnalysis("all");
+                  else setTab("insights");
+                  setAnchor(null);
+                }}><ArrowLeft className="h-3.5 w-3.5" />返回洞察</Button>
+              ) : !anchor?.fromTopic && (
                 <Button variant="ghost" size="sm" onClick={() => anchor?.local ? setTab("search") : setSearchOpen(true)}>
                   <ArrowLeft className="h-3.5 w-3.5" />返回检索结果
                 </Button>
@@ -193,8 +199,11 @@ export function MessageStream() {
         <div className="absolute inset-0" hidden={tab !== "search"}>
           <SearchPalette key={sessionKey} inline />
         </div>
-        {(tab === "insights" || tab === "ai") && (
-          <AnalysisView scope="session" ai={tab === "ai"} />
+        {(tab === "insights" || tab === "ai" || anchor?.fromDay === "session") && (
+          <div className={cn("absolute inset-0", tab !== "insights" && tab !== "ai" && "invisible")}
+            inert={tab !== "insights" && tab !== "ai"}>
+            <AnalysisView scope="session" ai={tab === "ai"} />
+          </div>
         )}
       </div>
     </section>

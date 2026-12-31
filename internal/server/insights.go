@@ -38,6 +38,8 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	var result any
 	switch r.URL.Path {
+	case "/api/insights/day":
+		result, err = s.svc.Index().DayTargets(r.Context(), o, q.Get("date"))
 	case "/api/insights/footprint/changes":
 		result, err = s.svc.Index().FootprintChanges(r.Context(), o)
 	case "/api/insights/footprint/time":

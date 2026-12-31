@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { dayKey, pad, sourceLabel } from "../lib/format";
 import { useTheme } from "../lib/theme";
 import { chartTooltip, chartTokens, EChart, type ChartOption } from "./echart";
+import { DayJump, type DaySelection } from "./day-jump";
 import { calendarYear } from "./insights-calendar";
 import { Relationship } from "./relationship";
 import { Journey } from "./journey";
@@ -201,7 +202,7 @@ function Overview({ params }: { params: Params }) {
 
   return (
     <div key={JSON.stringify(params)} className="grid min-w-0 grid-cols-1 gap-4">
-      <Summary data={data} />
+      <Summary data={data} params={params} />
       <DailyTrend data={data} params={params} kinds={kinds} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] gap-4">
         <Breakdown title="消息类型分布" rows={kinds} total={data.messages} />
@@ -317,7 +318,7 @@ function DailyTrend({ data, params, kinds }: {
   );
 }
 
-function Summary({ data }: { data: InsightData }) {
+function Summary({ data, params }: { data: InsightData; params: Params }) {
   const dates = useMemo(() => Object.keys(data.daily).sort(), [data.daily]);
   const first = dates[0];
   const last = dates.at(-1);
@@ -389,7 +390,8 @@ function Summary({ data }: { data: InsightData }) {
       </div>
       {first && last && (
         <Heatmap
-          key={`${first}-${last}`}
+          key={JSON.stringify([first, last, params])}
+          params={params}
           first={first}
           last={last}
           daily={data.daily}
@@ -413,11 +415,12 @@ function Summary({ data }: { data: InsightData }) {
 }
 
 function Heatmap({
-  first,
+  params, first,
   last,
   daily,
   senders,
 }: {
+  params: Params;
   first: string;
   last: string;
   daily: InsightData["daily"];
@@ -426,11 +429,13 @@ function Heatmap({
   const start = Number(first.slice(0, 4));
   const end = Number(last.slice(0, 4));
   const [year, setYear] = useState(end);
+  const today = dayKey(new Date().toISOString());
+  const [selected, select] = useState<DaySelection | null>(null);
   const [hover, setHover] = useState<CalendarHover | null>(null);
   const { days, weeks } = useMemo(() => calendarYear(year, daily), [year, daily]);
   const max = Math.max(...days.map((d) => d.count));
   const total = days.reduce((sum, d) => sum + d.count, 0);
-  const showHover = (event: React.PointerEvent<HTMLSpanElement>, date: string, count: number) => {
+  const showHover = (event: React.PointerEvent<HTMLButtonElement>, date: string, count: number) => {
     const cell = event.currentTarget;
     const wrap = cell.closest("[data-heatmap]") as HTMLElement | null;
     if (!wrap) return;
@@ -499,12 +504,18 @@ function Heatmap({
               const inRange = date >= first && date <= last;
               const label = inRange ? `${date} · ${number.format(count)} 条` : `${date} · 消息跨度外`;
               return (
-                <span
+                <button
                   key={date}
-                  role="img"
+                  type="button"
+                  disabled={!inRange || count === 0 || date > today}
                   aria-label={label}
+                  aria-haspopup="dialog"
+                  onClick={e => {
+                    setHover(null);
+                    select({ cell: e.currentTarget, date, count });
+                  }}
                   onPointerEnter={(e) => showHover(e, date, count)}
-                  className="aspect-square w-full rounded-[4px] hover:ring-1 hover:ring-accent"
+                  className="aspect-square w-full rounded-[4px] enabled:cursor-pointer enabled:hover:ring-1 enabled:hover:ring-accent focus-visible:ring-2 focus-visible:ring-accent"
                   style={{
                     gridColumn: week + 2,
                     gridRow: row + 2,
@@ -517,7 +528,8 @@ function Heatmap({
             })}
           </div>
         </div>
-        {hover && (
+        {selected && <DayJump selection={selected} params={params} close={() => select(null)} />}
+        {hover && !selected && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute z-20 w-max max-w-64 rounded-md border border-line bg-elevated px-2.5 py-2 text-small shadow-overlay"

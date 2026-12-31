@@ -60,6 +60,7 @@ func (s *Server) routes() {
 	route("/api/search", s.handleSearch, http.MethodGet)
 	route("/api/overview", s.handleOverview, http.MethodGet)
 	route("/api/insights", s.handleInsights, http.MethodGet)
+	route("/api/insights/day", s.handleInsights, http.MethodGet)
 	route("/api/insights/footprint", s.handleInsights, http.MethodGet)
 	route("/api/insights/footprint/changes", s.handleInsights, http.MethodGet)
 	route("/api/insights/footprint/time", s.handleInsights, http.MethodGet)

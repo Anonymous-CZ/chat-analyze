@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 import { useApp } from "../lib/state";
 
 export function ChatRoute() {
-  const { analysis, current, setCurrent, source, account } = useApp();
+  const { analysis, anchor, current, setCurrent, source, account } = useApp();
 
   // 进入会话页但还没选中时，自动打开最近一个会话：
   // 空着中栏对用户没有信息量，而「最近一个」几乎总是他想看的。
@@ -29,7 +29,11 @@ export function ChatRoute() {
         <SessionList />
         <MessageStream />
       </div>
-      {analysis && <AnalysisView key={analysis} scope={analysis} />}
+      {(analysis || anchor?.fromDay === "all") && (
+        <div className={`absolute inset-0 ${analysis ? "" : "invisible"}`} inert={!analysis}>
+          <AnalysisView scope="all" />
+        </div>
+      )}
     </div>
   );
 }
