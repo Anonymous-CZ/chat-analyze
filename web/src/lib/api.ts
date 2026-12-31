@@ -6,6 +6,8 @@ import type {
   ExportSessionList,
   ExportSnapshot,
   ExportStartInput,
+  GroupChange,
+  GroupReport,
   Hit,
   ImportInput,
   ImportResult,
@@ -82,6 +84,16 @@ export const api = {
 
   personas: () => getJSON<import("./persona").Card[]>("/api/personas"),
   accounts: () => getJSON<{ accounts: AccountRef[] }>("/api/accounts"),
+
+  groupFilter: (source: string, account: string, details: boolean) =>
+    getJSON<GroupReport>(`/api/group-filter?${qs({ source, account, details: details ? 1 : undefined })}`),
+
+  changeGroupFilter: async (change: GroupChange) => {
+    const res = await fetch("/api/group-filter", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
+    });
+    if (!res.ok) throw new Error(errMessage(res.status, await res.text()));
+  },
 
   sessions: (q: SessionQuery = {}) =>
     getJSON<{ sessions: Session[]; count: number }>(`/api/sessions?${qs(q)}`),

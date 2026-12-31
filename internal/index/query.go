@@ -39,6 +39,15 @@ func (f Filter) where(alias string) (string, []any) {
 //
 // Source 为 "mix" 或空且存在多个来源时，按会话名合并成融合视图。
 func (x *Index) Sessions(f Filter, limit int) ([]model.Session, error) {
+	return x.sessionList(f, limit, false)
+}
+
+// ImportSessions 保留补充导入目标的完整可见性。
+func (x *Index) ImportSessions(f Filter, limit int) ([]model.Session, error) {
+	return x.sessionList(f, limit, true)
+}
+
+func (x *Index) sessionList(f Filter, limit int, all bool) ([]model.Session, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -49,6 +58,9 @@ func (x *Index) Sessions(f Filter, limit int) ([]model.Session, error) {
 		where = ` where s.messages > 0`
 	} else {
 		where += ` and s.messages > 0`
+	}
+	if !all {
+		where += " and " + visibleGroupSQL("s")
 	}
 	query := `select s.source, s.account, s.session_id, ifnull(s.name,''), ifnull(s.remark,''),
 	                 ifnull(s.type,''), ifnull(s.avatar,''), s.member_count, s.last_at,
@@ -75,12 +87,8 @@ func (x *Index) TopSessions(f Filter, limit int) ([]model.Session, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	where, args := f.where("s")
-	if where == "" {
-		where = ` where s.messages > 0`
-	} else {
-		where += ` and s.messages > 0`
-	}
+	where, args := f.analysisWhere("s")
+	where += " and s.messages>0"
 	query := `select s.source, s.account, s.session_id, ifnull(s.name,''), ifnull(s.remark,''),
 	                 ifnull(s.type,''), ifnull(s.avatar,''), s.member_count, s.last_at,
 	                 ifnull(s.last_text,''), ifnull(s.last_kind,''), s.messages
@@ -189,8 +197,8 @@ type sessionKey struct {
 // 有备注的会话（微信常见）会因此一条消息都查不到。
 func (x *Index) sessionKeysByTitle(title string) ([]sessionKey, error) {
 	rows, err := x.db.Query(
-		`select source, account, session_id from session
-		 where coalesce(nullif(remark,''),nullif(name,''),session_id)=?;`, title)
+		`select source, account, session_id from session s
+ where `+mixedSessionMatch+" and "+visibleGroupSQL("s"), title)
 	if err != nil {
 		return nil, err
 	}
@@ -333,10 +341,18 @@ type KindBucket struct {
 	Count int    `json:"count"`
 }
 
+func (f Filter) analysisWhere(alias string) (string, []any) {
+	where, args := f.where(alias)
+	if where == "" {
+		where = " where 1=1"
+	}
+	return where + " and " + analysisSQL(alias), args
+}
+
 func (x *Index) Overview(f Filter) (Overview, error) {
 	ov := Overview{Sources: map[string]int{}}
 
-	where, args := f.where("m")
+	where, args := f.analysisWhere("m")
 
 	var first, last int64
 	if err := x.db.QueryRow(`select count(*), ifnull(min(sent_at),0), ifnull(max(sent_at),0) from msg m`+where, args...).
@@ -347,7 +363,7 @@ func (x *Index) Overview(f Filter) (Overview, error) {
 
 	// 会话表别名是 s，不能复用上面针对 msg（别名 m）的条件，
 	// 否则带筛选时会出现 "no such column: m.source"。
-	sessWhere, sessArgs := f.where("s")
+	sessWhere, sessArgs := f.analysisWhere("s")
 	if err := x.db.QueryRow(`select count(*) from session s`+sessWhere, sessArgs...).Scan(&ov.Sessions); err != nil {
 		return ov, err
 	}

@@ -54,6 +54,7 @@ func (s *Server) routes() {
 	route("/api/personas/tea", s.handleTea, http.MethodPost)
 	route("/api/health", s.handleHealth, http.MethodGet)
 	route("/api/accounts", s.handleAccounts, http.MethodGet)
+	route("/api/group-filter", s.handleGroupFilter, http.MethodGet, http.MethodPost)
 	route("/api/sessions", s.handleSessions, http.MethodGet)
 	route("/api/messages", s.handleMessages, http.MethodGet)
 	route("/api/search", s.handleSearch, http.MethodGet)

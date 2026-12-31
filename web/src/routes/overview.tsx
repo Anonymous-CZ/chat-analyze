@@ -1,3 +1,4 @@
+import { GroupScope } from "../components/group-filter";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Database, Download, MessagesSquare, RefreshCw, Users } from "lucide-react";
 import { useMemo } from "react";
@@ -123,6 +124,7 @@ export function OverviewRoute() {
     const hasAny = (sync.data?.accounts?.length ?? 0) > 0;
     return (
       <div className="h-full">
+        <GroupScope />
         <EmptyState
           title={hasAny ? "当前筛选下没有消息" : "还没有数据"}
           desc={
@@ -178,7 +180,8 @@ export function OverviewRoute() {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4">
+      <GroupScope />
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Metric
           icon={<MessagesSquare className="h-4 w-4" />}
           label="消息总数"

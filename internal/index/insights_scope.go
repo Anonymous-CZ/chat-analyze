@@ -49,6 +49,10 @@ const mixedSessionMatch = "coalesce(nullif(remark,''),nullif(name,''),session_id
 
 // insightsWhere 供各消息查询共用。绑定参数，限定 m 别名，不把展示名当真实会话 ID。
 func (x *Index) insightsWhere(o InsightsOptions) (string, []any, error) {
+	return scopeWhere(o, true)
+}
+
+func scopeWhere(o InsightsOptions, analysis bool) (string, []any, error) {
 	if err := o.Validate(); err != nil {
 		return "", nil, err
 	}
@@ -61,10 +65,13 @@ func (x *Index) insightsWhere(o InsightsOptions) (string, []any, error) {
 	if o.Account != "" {
 		add("m.account=?", o.Account)
 	}
+	if analysis && o.Scope == "all" {
+		conds = append(conds, analysisSQL("m"))
+	}
 	if o.Scope == "session" {
 		if o.Source == "mix" {
-			add(`(m.source,m.account,m.session_id) in (select source,account,session_id from session
-				where `+mixedSessionMatch+`)`, o.SessionID)
+			add(`(m.source,m.account,m.session_id) in (select source,account,session_id from session s
+ where `+mixedSessionMatch+" and "+visibleGroupSQL("s")+")", o.SessionID)
 		} else {
 			add("m.session_id=?", o.SessionID)
 		}

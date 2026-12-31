@@ -1,3 +1,4 @@
+import { GroupManager, useGroupReport } from "./group-filter";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -15,7 +16,7 @@ const KIND_OPTIONS: { key: KindFilter; label: string }[] = [
 ];
 
 // SessionList 是左栏：280–360px 可拖拽宽度，选中态用 2px 左竖条而非整块高亮。
-type KindFilter = "all" | "private" | "group";
+type KindFilter = "all" | "private" | "group" | "hidden";
 
 export function SessionList() {
   const { source, account, current, setCurrent, navigate } = useApp();
@@ -26,6 +27,9 @@ export function SessionList() {
   // 单聊 / 群聊过滤只影响左栏列表；来源、账号仍沿用顶栏的全局筛选。
   const [kind, setKind] = useState<KindFilter>("all");
 
+  const [manage, setManage] = useState(false);
+  const hidden = kind === "hidden";
+  const report = useGroupReport(hidden || manage);
   const q = useQuery({
     queryKey: ["sessions", source, account],
     queryFn: () =>
@@ -37,7 +41,9 @@ export function SessionList() {
   });
 
   const sessions = useMemo(() => {
-    const list = q.data?.sessions ?? [];
+    const list = hidden
+      ? report.data?.groups?.filter(g => g.hidden).map(g => g.session) ?? []
+      : q.data?.sessions ?? [];
     const k = keyword.trim().toLowerCase();
     return list.filter((s) => {
       // 公众号/系统会话归在「全部」里，单聊只留 private（老数据 type 为空时按单聊处理）。
@@ -49,7 +55,7 @@ export function SessionList() {
         (s.remark ?? "").toLowerCase().includes(k)
       );
     });
-  }, [q.data, keyword, kind]);
+  }, [q.data, keyword, kind, hidden, report.data]);
 
   return (
     <aside className={cn(
@@ -94,8 +100,16 @@ export function SessionList() {
             </button>
           ))}
         </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-micro">
+          <button type="button" className="rounded px-1 py-1 text-accent hover:bg-accent/10"
+            onClick={() => setManage(true)}>智能筛群{report.data?.automatic === false ? " · 关" : ""}</button>
+          <button type="button" aria-pressed={hidden} onClick={() => setKind(hidden ? "all" : "hidden")}
+            className="rounded px-1 py-1 text-secondary hover:bg-elevated aria-pressed:bg-accent/15 aria-pressed:text-accent-hover">
+            {hidden ? "返回会话" : `已隐藏群 ${report.data?.hidden ?? "…"}`}
+          </button>
+        </div>
         <div className="mt-2 flex items-center justify-between px-0.5">
-          <span className="section-label">会话</span>
+          <span className="section-label">{hidden ? "已隐藏群" : "会话"}</span>
           <span className="text-micro text-tertiary">
             {q.isFetching ? <Spinner className="h-3 w-3" /> : formatCount(sessions.length)}
           </span>
@@ -103,12 +117,14 @@ export function SessionList() {
       </div>
 
       <div className={cn("flex-1 overflow-y-auto", collapsed && "mt-12")}>
-        {q.isLoading ? (
+        {(hidden ? report : q).isError ? (
+          <button className="p-3 text-small text-danger" onClick={() => (hidden ? report : q).refetch()}>加载失败，重试</button>
+        ) : (hidden ? report : q).isLoading ? (
           <div className="flex h-24 items-center justify-center">
             <Spinner />
           </div>
         ) : sessions.length === 0 ? (
-          collapsed ? null : keyword.trim() || kind !== "all" ? (
+          collapsed ? null : hidden && !keyword.trim() ? <EmptyState title="没有已隐藏群" desc="本范围内没有被隐藏的群聊。" /> : keyword.trim() || kind !== "all" ? (
             <EmptyState title="没有匹配的会话" desc="换个关键词，或切回「全部」看看。" />
           ) : (
             <EmptyState
@@ -133,6 +149,7 @@ export function SessionList() {
           </ul>
         )}
       </div>
+      {manage && <GroupManager report={report} close={() => setManage(false)} />}
     </aside>
   );
 }

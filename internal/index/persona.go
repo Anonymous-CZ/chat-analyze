@@ -127,7 +127,7 @@ func (x *Index) PersonaPreview(ctx context.Context, s PersonaScope, uid string) 
 	}
 	o.From = start.UnixMilli()
 	o.To = end.AddDate(0, 0, 1).UnixMilli() - 1
-	where, args, err := x.insightsWhere(o)
+	where, args, err := scopeWhere(o, false)
 	if err != nil {
 		return out, err
 	}

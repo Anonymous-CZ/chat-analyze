@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS meta (
 //   - msg 的联合唯一键 (source, account, id) 区分平台和账号；
 //   - msg_fts.rowid 等于 msg.docid，两者按账号在同一事务内删除和写入；
 //   - sync_state 记录每个归档的 manifest 指纹，未变化就整段跳过，实现增量同步。
-const schema = schemaMeta + `
+const schema = schemaMeta + groupSchema + `
 CREATE TABLE IF NOT EXISTS msg (
   docid       INTEGER PRIMARY KEY,
   source      TEXT NOT NULL,

@@ -175,7 +175,7 @@ func (t *analysisTools) exec(ctx context.Context, name, rawArgs string) (string,
 			return "", errors.New("query 不能为空")
 		}
 		hits, _, err := t.idx.SearchPage(ctx, index.SearchOptions{
-			Filter: f, SessionID: o.SessionID, Query: args.Query, Limit: limit, From: o.From, To: o.To,
+			Analysis: true, Filter: f, SessionID: o.SessionID, Query: args.Query, Limit: limit, From: o.From, To: o.To,
 		})
 		if err != nil {
 			return "", err

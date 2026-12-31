@@ -57,8 +57,8 @@ export function ImportPanel() {
   }, [account, dingtalkAccounts]);
 
   const sessionsQuery = useQuery({
-    queryKey: ["sessions", "dingtalk", account],
-    queryFn: () => api.sessions({ source: "dingtalk", account, limit: 1000 }),
+    queryKey: ["sessions", "import", "dingtalk", account],
+    queryFn: () => api.sessions({ source: "dingtalk", account, limit: 1000, purpose: "import" }),
     enabled: !!account,
   });
   const sessions = (sessionsQuery.data?.sessions ?? []).filter((s) => s.messages > 0);

@@ -95,6 +95,8 @@ func (x *Index) Reset() error {
 		`drop table if exists msg_fts;`,
 		`drop table if exists msg;`,
 		`drop table if exists session;`,
+		`drop table if exists group_scan;`,
+		`drop table if exists group_signal;`,
 		`drop table if exists sync_state;`,
 		`drop table if exists meta;`,
 	} {
@@ -156,6 +158,9 @@ func (x *Index) Sync(root string) (Stats, error) {
 			seen[manifest.Source+"\x00"+manifest.Account] = true
 			fp := fingerprint(manifest)
 			if x.isSynced(manifest.Source, manifest.Account, fp) {
+				if err := x.ensureGroupScan(manifest); err != nil {
+					return st, fmt.Errorf("补算群聊筛选: %w", err)
+				}
 				st.Skipped++
 				continue
 			}
@@ -221,6 +226,8 @@ func (x *Index) pruneMissing(seen map[string]bool) error {
 			`delete from msg where source=? and account=?;`,
 			`delete from session where source=? and account=?;`,
 			`delete from sync_state where source=? and account=?;`,
+			`delete from group_scan where source=? and account=?;`,
+			`delete from group_signal where source=? and account=?;`,
 		} {
 			if _, err = tx.Exec(stmt, k[0], k[1]); err != nil {
 				return err
@@ -434,6 +441,9 @@ func (x *Index) loadArchive(rd *archive.Reader) (sessions, messages int, err err
 		}
 	}
 
+	if err = refreshGroupScan(tx, manifest); err != nil {
+		return sessions, messages, err
+	}
 	if _, err = tx.Exec(`insert into sync_state(source,account,fingerprint,synced_at) values(?,?,?,?)
 		on conflict(source,account) do update set fingerprint=excluded.fingerprint, synced_at=excluded.synced_at`,
 		manifest.Source, manifest.Account, fingerprint(manifest), time.Now().Unix()); err != nil {

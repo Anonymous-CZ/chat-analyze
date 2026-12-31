@@ -1,3 +1,4 @@
+import { GroupScope } from "../components/group-filter";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Flame, MessagesSquare, Users } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -86,6 +87,7 @@ export function FootprintRoute() {
           </div>
         </div>
       </div>
+      <GroupScope />
       {comparing ? changes.isError ? (
         <div role="alert"><EmptyState title="无法加载互动变化" desc={changes.error.message}
           action={<Button onClick={() => changes.refetch()}>重试</Button>} /></div>

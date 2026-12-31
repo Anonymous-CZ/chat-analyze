@@ -396,3 +396,37 @@ export interface ImportResult {
   warnings?: string[];
   synced: SyncStats;
 }
+
+export interface GroupItem {
+  session: Session;
+  choice: "auto" | "keep" | "hide";
+  hidden: boolean;
+  matched: boolean;
+  evidence: {
+    real: number;
+    self: number;
+    lastSelf: number;
+    reliable: boolean;
+    sample: number;
+    days: number;
+    promo: number;
+    promoDays: number;
+    repeats: number;
+    notices: number;
+    reason: string;
+  };
+}
+
+export interface GroupReport {
+  automatic: boolean;
+  include: boolean;
+  total: number;
+  hidden: number;
+  messages: number;
+  hiddenMessages: number;
+  groups?: GroupItem[];
+}
+
+export type GroupChange =
+  | { action: "automatic" | "include"; enabled: boolean }
+  | { action: GroupItem["choice"]; source: string; account: string; id: string };

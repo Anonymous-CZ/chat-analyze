@@ -11,6 +11,7 @@ import (
 )
 
 type SearchOptions struct {
+	Analysis                       bool // 分析工具遵循统计口径，普通检索仍覆盖原始索引。
 	Filter                         Filter
 	Query, SessionID, Kind, Cursor string
 	From, To                       int64
@@ -32,7 +33,7 @@ func (x *Index) searchSQL(o SearchOptions) (string, []any, error) {
 			scope.Source = "mix"
 		}
 	}
-	where, args, err := x.insightsWhere(scope)
+	where, args, err := scopeWhere(scope, o.Analysis)
 	if err != nil {
 		return "", nil, err
 	}

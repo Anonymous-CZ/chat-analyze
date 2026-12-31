@@ -1,3 +1,4 @@
+import { GroupScope } from "./group-filter";
 import { ArrowLeft, ChartNoAxesCombined, MessagesSquare } from "lucide-react";
 import { useState } from "react";
 import { analysisTarget, dateRange, type Period } from "../lib/analysis";
@@ -29,7 +30,7 @@ export function AnalysisView(props: { scope: "all" } | { scope: "session"; ai: b
   const range = dateRange(period, start, end);
   const params = target &&
     range && { ...target, ...range, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
-  const label = `${source ? sourceLabel(source) : "全部平台"} · ${account || "全部账号"} · 全部会话`;
+  const label = `${source ? sourceLabel(source) : "全部平台"} · ${account || "全部账号"} · 全局分析`;
 
   return (
     <section className="absolute inset-0 flex flex-col bg-base" aria-label="聊天分析">
@@ -66,6 +67,7 @@ export function AnalysisView(props: { scope: "all" } | { scope: "session"; ai: b
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className={`mx-auto w-full px-3 pb-8 sm:px-6 ${ai ? "max-w-6xl" : "2xl:px-8"}`}>
+          {scope === "all" && <GroupScope />}
           <div className="flex flex-wrap items-center justify-end gap-1 py-3 text-small text-secondary">
             {period === "custom" && (
               <div className="mr-auto flex flex-wrap items-center gap-2">

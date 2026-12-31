@@ -64,7 +64,11 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	limit := queryInt(r, "limit", 300)
-	sessions, err := s.svc.Index().Sessions(filterOf(r), limit)
+	list := s.svc.Index().Sessions
+	if r.URL.Query().Get("purpose") == "import" {
+		list = s.svc.Index().ImportSessions
+	}
+	sessions, err := list(filterOf(r), limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
