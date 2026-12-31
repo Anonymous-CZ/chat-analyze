@@ -486,6 +486,9 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 		s.job.snap.SavedSessions, s.job.snap.SavedMessages = 0, 0
 		s.job.snap.Indexed = false
 		s.job.snap.StickersDone = false
+		if warning := manifest.Extra["wechat:shardWarning"]; warning != "" {
+			s.job.snap.Warnings = append(s.job.snap.Warnings, key+" "+warning)
+		}
 		if manifest.Extra["wechat:mediaFailed"] != "" && manifest.Extra["wechat:mediaFailed"] != "0" {
 			s.job.snap.Warnings = append(s.job.snap.Warnings, key+" 有附件未还原")
 		}
@@ -503,6 +506,14 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 		if len(req.Sessions) > 0 && !snapshot {
 			msg = fmt.Sprintf("合并完成：本次更新 %d 个会话，其它会话保持不变；归档共 %d 个会话 / %d 条消息 / %d 个附件",
 				len(req.Sessions), manifest.Sessions, manifest.Messages, manifest.Attachments)
+		}
+		if manifest.Extra["wechat:kind"] == "v3" {
+			if coverage := manifest.Extra["wechat:shardCoverage"]; coverage != "" {
+				s.emit("log", key, coverage, model.Progress{Phase: "parse"})
+			}
+			if n := manifest.Extra["wechat:voiceMissing"]; n != "" && n != "0" {
+				msg += "；" + n + " 条语音未还原，请检查 MediaMSG 分片或音频缓存"
+			}
 		}
 		if v := manifest.Extra["wechat:mediaDeferred"]; v != "" {
 			msg += fmt.Sprintf("；%s 张图未转码（查看时按需转码）", v)

@@ -1,7 +1,6 @@
 package v3
 
 import (
-	"database/sql"
 	"fmt"
 	"strconv"
 
@@ -26,20 +25,17 @@ func (r *Reader) VoiceBytes(m model.Message) ([]byte, string, error) {
 // VoiceData 返回某条语音的原始 silk 字节。
 //
 // 3.x 把语音存在 MediaMSG*.db 的 Media 表里：Key 是文件标识，Reserved0 是 MsgSvrID。
-// 表里没有索引，因此第一次调用时全量扫一遍建立 svrId -> (db, key) 的映射，
+// 表里没有索引，因此打开分片时建立 svrId -> (db, key) 的映射，
 // 之后按 key 精确取。语音条数通常在万级，一次扫描可接受。
 func (r *Reader) VoiceData(msgSvrID int64) ([]byte, error) {
-	r.voiceOnce.Do(r.buildVoiceIndex)
 
-	r.voiceMu.Lock()
 	ref, ok := r.voiceIdx[msgSvrID]
-	r.voiceMu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("未找到语音 %d（微信可能未缓存该条语音）", msgSvrID)
 	}
 
 	var buf []byte
-	if err := ref.db.QueryRow(`select Buf from Media where Key=?;`, ref.key).Scan(&buf); err != nil {
+	if err := ref.db.QueryRow(`select Buf from Media where Key=? and Reserved0=? and length(Buf)>0;`, ref.key, msgSvrID).Scan(&buf); err != nil {
 		return nil, err
 	}
 	if len(buf) == 0 {
@@ -48,34 +44,33 @@ func (r *Reader) VoiceData(msgSvrID int64) ([]byte, error) {
 	return buf, nil
 }
 
-func (r *Reader) buildVoiceIndex() {
-	r.voiceMu.Lock()
+func (r *Reader) buildVoiceIndex() error {
 	r.voiceIdx = map[int64]voiceRef{}
-	r.voiceMu.Unlock()
-
 	for _, db := range r.media {
-		rows, err := db.Query(`select Key, Reserved0 from Media;`)
-		if err != nil {
-			continue
-		}
-		for rows.Next() {
-			var key string
-			var svrID sql.NullInt64
-			if err := rows.Scan(&key, &svrID); err != nil || !svrID.Valid {
-				continue
-			}
-			r.voiceMu.Lock()
-			if _, dup := r.voiceIdx[svrID.Int64]; !dup {
-				r.voiceIdx[svrID.Int64] = voiceRef{db: db, key: key}
-			}
-			r.voiceMu.Unlock()
-		}
-		// 循环内不能 defer：单连接池下 defer 会把连接占到函数结束。
-		err = rows.Err()
-		//nolint:sqlclosecheck // 循环内不能 defer：连接池只有 1 个连接，defer 会把它占到函数结束
-		rows.Close()
-		if err != nil {
-			continue
+		if err := r.indexMedia(db); err != nil {
+			return fmt.Errorf("读取语音分片 %s 失败: %w", db.name, err)
 		}
 	}
+	return nil
+}
+
+func (r *Reader) indexMedia(db shard) error {
+	rows, err := db.Query(`select Key,Reserved0 from Media where length(Buf)>0 and Reserved0 is not null and Key is not null`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var id int64
+		if err := rows.Scan(&key, &id); err != nil {
+			return err
+		}
+		if id > 0 {
+			if _, ok := r.voiceIdx[id]; !ok {
+				r.voiceIdx[id] = voiceRef{db: db.DB, key: key}
+			}
+		}
+	}
+	return rows.Err()
 }

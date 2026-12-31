@@ -2,6 +2,7 @@ package v3
 
 import (
 	"crypto/md5"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
@@ -17,58 +18,69 @@ const pageSize = 2000
 
 // Messages 流式遍历一个会话的全部消息（按 localId 升序，跨库顺序不保证全局有序）。
 func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error {
-	query := `select localId, ifnull(MsgSvrID,0), ifnull(Type,0), ifnull(SubType,0), ifnull(IsSender,0),
+	query := `select rowid, localId, ifnull(MsgSvrID,0), ifnull(Type,0), ifnull(SubType,0), ifnull(IsSender,0),
 	                 ifnull(CreateTime,0), ifnull(Sequence,0), ifnull(StrTalker,''),
 	                 ifnull(StrContent,''), ifnull(BytesExtra,'')
-	          from MSG where StrTalker=? and localId>? order by localId asc limit ?;`
+	          from MSG where StrTalker=? and (localId,rowid)>(?,?) order by localId,rowid limit ?;`
 
 	// BytesExtra 是 BLOB，用 []byte 承接；不同版本可能缺失该列，失败时退化为不带该列。
-	planB := `select localId, ifnull(MsgSvrID,0), ifnull(Type,0), ifnull(SubType,0), ifnull(IsSender,0),
+	planB := `select rowid, localId, ifnull(MsgSvrID,0), ifnull(Type,0), ifnull(SubType,0), ifnull(IsSender,0),
 	                 ifnull(CreateTime,0), ifnull(Sequence,0), ifnull(StrTalker,''), ifnull(StrContent,'')
-	          from MSG where StrTalker=? and localId>? order by localId asc limit ?;`
+	          from MSG where StrTalker=? and (localId,rowid)>(?,?) order by localId,rowid limit ?;`
 
+	// 服务端 ID 在同一会话内跨库稳定。无服务端 ID 时，结合本地行标识与原始内容区分分片碰撞。
+	seen := map[string]struct{}{}
 	for _, db := range r.msg {
-		var lastID int64
+		lastID, lastRow := int64(-1), int64(-1)
 		useB := false
 		for {
 			var rows *sql.Rows
 			var err error
 			if useB {
-				rows, err = db.Query(planB, sessionID, lastID, pageSize)
+				rows, err = db.Query(planB, sessionID, lastID, lastRow, pageSize)
 			} else {
-				rows, err = db.Query(query, sessionID, lastID, pageSize)
+				rows, err = db.Query(query, sessionID, lastID, lastRow, pageSize)
 			}
 			if err != nil {
-				if !useB {
+				if !useB && strings.Contains(err.Error(), "no such column: BytesExtra") {
 					useB = true
 					continue
 				}
-				return fmt.Errorf("查询会话 %s 失败: %w", sessionID, err)
+				return fmt.Errorf("查询分片 %s 失败: %w", db.name, err)
 			}
 
 			n := 0
 			for rows.Next() {
-				var localID, serverID, seq, createAt int64
+				var rowID, localID, serverID, seq, createAt int64
 				var msgType, subType, isSender int
 				var talker, content string
 				var rawExtra []byte
 
 				var scanErr error
 				if useB {
-					scanErr = rows.Scan(&localID, &serverID, &msgType, &subType, &isSender,
+					scanErr = rows.Scan(&rowID, &localID, &serverID, &msgType, &subType, &isSender,
 						&createAt, &seq, &talker, &content)
 				} else {
-					scanErr = rows.Scan(&localID, &serverID, &msgType, &subType, &isSender,
+					scanErr = rows.Scan(&rowID, &localID, &serverID, &msgType, &subType, &isSender,
 						&createAt, &seq, &talker, &content, &rawExtra)
 				}
 				if scanErr != nil {
 					rows.Close()
-					return scanErr
+					return fmt.Errorf("解析分片 %s 失败: %w", db.name, scanErr)
 				}
 				n++
-				lastID = localID
+				lastID, lastRow = localID, rowID
+				id := fmt.Sprintf("msg3-s-%d", serverID)
+				if serverID <= 0 {
+					digest := sha256.Sum256([]byte(fmt.Sprintf("%q/%d/%d/%d/%d/%d/%d/%d/%q/%x", talker, localID, serverID, createAt, seq, msgType, subType, isSender, content, rawExtra)))
+					id = fmt.Sprintf("msg3-l-%x", digest[:16])
+				}
+				if _, dup := seen[id]; dup {
+					continue
+				}
+				seen[id] = struct{}{}
 
-				msg := r.wrapMessage(sessionID, localID, serverID, msgType, subType, isSender,
+				msg := r.wrapMessage(sessionID, id, serverID, msgType, subType, isSender,
 					createAt, seq, content, rawExtra)
 				if err := fn(msg); err != nil {
 					rows.Close()
@@ -77,7 +89,7 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 			}
 			if err := rows.Err(); err != nil {
 				rows.Close()
-				return fmt.Errorf("读取会话 %s 消息失败: %w", sessionID, err)
+				return fmt.Errorf("读取分片 %s 消息失败: %w", db.name, err)
 			}
 			rows.Close()
 			if n < pageSize {
@@ -88,7 +100,7 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 	return nil
 }
 
-func (r *Reader) wrapMessage(talker string, localID, serverID int64, msgType, subType, isSender int,
+func (r *Reader) wrapMessage(talker, id string, serverID int64, msgType, subType, isSender int,
 	createAt, seq int64, content string, rawExtra []byte) model.Message {
 
 	isGroup := strings.HasSuffix(talker, "@chatroom")
@@ -119,7 +131,7 @@ func (r *Reader) wrapMessage(talker string, localID, serverID int64, msgType, su
 	}
 
 	m := model.Message{
-		ID:         fmt.Sprintf("msg3-%d-%d", localID, serverID),
+		ID:         id,
 		Source:     "wechat",
 		Account:    r.account,
 		SessionID:  talker,

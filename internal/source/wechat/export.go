@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -71,6 +72,10 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		return nil, err
 	}
 
+	return s.exportDatabases(ctx, acc, dst, o, p, isV4, keys)
+}
+
+func (s *Source) exportDatabases(ctx context.Context, acc model.Account, dst string, o model.ExportOptions, p source.ProgressFunc, isV4 bool, keys *keyring.Result) (*archive.Manifest, error) {
 	if o.Boundary != nil {
 		if err := o.Boundary(0, -1, 0); err != nil {
 			return nil, err
@@ -119,6 +124,16 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 	sessions, err := rd.Sessions()
 	if err != nil {
 		return nil, fmt.Errorf("读取会话列表失败: %w", err)
+	}
+	if legacy, ok := rd.(*v3.Reader); ok {
+		if warning := legacy.GapWarning(); warning != "" {
+			manifest.Extra["wechat:shardWarning"] = warning
+			p(model.Progress{Phase: "parse", Err: warning})
+		}
+		manifest.Extra["wechat:shardCoverage"] = strings.Join(legacy.Coverage(), "\n")
+		for _, line := range legacy.Coverage() {
+			p(model.Progress{Phase: "parse", Message: line})
+		}
 	}
 	if merge {
 		sessions, err = filterSessions(sessions, o.Sessions)
@@ -223,14 +238,18 @@ func (s *Source) prepareDecrypted(acc model.Account, keys *keyring.Result, isV4 
 			cleanup()
 			return "", nil, err
 		}
-		files, _ := filepath.Glob(filepath.Join(srcMsg, "*.db"))
-		for i, f := range files {
-			dst := filepath.Join(dstMsg, filepath.Base(f))
-			if err := sqlcipher.V3.DecryptFile(f, key, dst); err != nil {
-				// xInfo.db 等未加密库：直接复制。
-				_ = media.CopyTo(f, dst)
+		files, err := v3.DatabaseFiles(srcMsg)
+		if err != nil {
+			cleanup()
+			return "", nil, err
+		}
+		for i, rel := range files {
+			src, dst := filepath.Join(srcMsg, rel), filepath.Join(dstMsg, rel)
+			if err := prepareV3File(src, dst, key); err != nil {
+				cleanup()
+				return "", nil, fmt.Errorf("3.x 解密或复制 Msg/%s 失败，已停止导出: %w", filepath.ToSlash(rel), err)
 			}
-			p(model.Progress{Phase: "decrypt", Current: i + 1, Total: len(files), Message: filepath.Base(f)})
+			p(model.Progress{Phase: "decrypt", Current: i + 1, Total: len(files), Message: "Msg/" + filepath.ToSlash(rel)})
 		}
 		return tmp, cleanup, nil
 	}
@@ -270,6 +289,27 @@ func (s *Source) prepareDecrypted(acc model.Account, keys *keyring.Result, isV4 
 		return nil
 	})
 	return tmp, cleanup, nil
+}
+
+// 仅明确标识为 SQLite 的明文库可直接复制，不把解密失败的密文当成可用数据库。
+func prepareV3File(src, dst string, key []byte) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return err
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	var header [16]byte
+	_, err = io.ReadFull(f, header[:])
+	f.Close()
+	if err != nil {
+		return err
+	}
+	if string(header[:]) == "SQLite format 3\x00" {
+		return media.CopyTo(src, dst)
+	}
+	return sqlcipher.V3.DecryptFile(src, key, dst)
 }
 
 func openReader(acc model.Account, workDir string, isV4 bool) (reader, error) {
