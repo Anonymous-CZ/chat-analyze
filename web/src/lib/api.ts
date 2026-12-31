@@ -276,8 +276,8 @@ export const api = {
       `/api/export/events?since=${since}&jobId=${encodeURIComponent(jobId)}`, signal,
     ),
 
-  exportCancel: async (jobId: string) => {
-    const r = await fetch(`/api/export/cancel?jobId=${encodeURIComponent(jobId)}`, {
+  exportControl: async (action: "pause" | "resume" | "cancel", jobId: string, revision: number) => {
+    const r = await fetch(`/api/export/${action}?jobId=${encodeURIComponent(jobId)}&revision=${revision}`, {
       method: "POST", signal: AbortSignal.timeout(15000),
     });
     if (!r.ok) throw new Error(errMessage(r.status, await r.text()));

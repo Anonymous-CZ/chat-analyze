@@ -80,6 +80,8 @@ func (s *Server) routes() {
 	route("/api/export/sessions", s.handleExportSessions, http.MethodGet)
 	route("/api/export/start", s.handleExportStart, http.MethodPost)
 	route("/api/export/events", s.handleExportEvents, http.MethodGet)
+	route("/api/export/pause", s.handleExportPause, http.MethodPost)
+	route("/api/export/resume", s.handleExportResume, http.MethodPost)
 	route("/api/export/cancel", s.handleExportCancel, http.MethodPost)
 	route("/api/export/elevate", s.handleExportElevate, http.MethodPost)
 

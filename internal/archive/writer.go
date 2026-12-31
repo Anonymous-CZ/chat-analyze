@@ -28,6 +28,7 @@ const (
 // 写入过程中全部落在 <target>.tmp-<ts> 目录，Commit 时才原子替换目标目录，
 // 中途崩溃不会破坏上一次的可用归档。
 type Writer struct {
+	backup string
 	root   string
 	target string
 	tmp    string
@@ -48,13 +49,16 @@ type Writer struct {
 
 // NewWriter 准备一个归档写入器。target 是最终目录（通常 <root>/<source>/<account>）。
 func NewWriter(target string, base Manifest) (*Writer, error) {
+	return newWriterAt(target, target+".tmp-"+time.Now().Format("20060102-150405.000"), base)
+}
+func newWriterAt(target, tmp string, base Manifest) (*Writer, error) {
 	if err := SafeRel(filepath.ToSlash(base.Source)); err != nil {
 		return nil, fmt.Errorf("来源标识非法: %w", err)
 	}
 	if err := SafeRel(filepath.ToSlash(base.Account)); err != nil {
 		return nil, fmt.Errorf("账号标识非法: %w", err)
 	}
-	tmp := target + ".tmp-" + time.Now().Format("20060102-150405.000")
+
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return nil, err
 	}
@@ -178,7 +182,14 @@ func (w *Writer) writeFileAtomic(dest string, fill func(*os.File) error) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(full)+".*.tmp")
+	// 未完成的附件不能随归档目录一起发布。
+	if w.backup != "" {
+		dir = w.tmp + ".media"
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.CreateTemp(dir, "media-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -187,6 +198,13 @@ func (w *Writer) writeFileAtomic(dest string, fill func(*os.File) error) error {
 		_ = tmp.Close()
 		_ = os.Remove(name)
 		return err
+	}
+	if w.backup != "" {
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			os.Remove(name)
+			return err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(name)
@@ -232,7 +250,7 @@ func (w *Writer) Commit() (Manifest, error) {
 	if err != nil {
 		return w.manifest, err
 	}
-	if err := os.WriteFile(filepath.Join(w.tmp, manifestFile), data, 0o644); err != nil {
+	if err := AtomicFile(filepath.Join(w.tmp, manifestFile), data, 0o644); err != nil {
 		return w.manifest, err
 	}
 
@@ -241,6 +259,9 @@ func (w *Writer) Commit() (Manifest, error) {
 	}
 	// 旧归档先挪走，替换成功后再删，避免中途失败丢数据。
 	old := w.target + ".old"
+	if w.backup != "" {
+		old = w.backup
+	}
 	_ = os.RemoveAll(old)
 	if _, statErr := os.Stat(w.target); statErr == nil {
 		if err := os.Rename(w.target, old); err != nil {
@@ -317,6 +338,13 @@ func (w *Writer) preserveImports() error {
 				}
 				w.manifest.Extra[ImportRevisionKey] = rev
 			}
+		}
+	}
+	// 上次可能在创建硬链接后、发布目录前中断。先移除临时链接，
+	// 防止复制回退路径中的 Create 截断与正式归档共享的文件。
+	if w.backup != "" {
+		if err := os.RemoveAll(filepath.Join(w.tmp, importsDir)); err != nil {
+			return err
 		}
 	}
 	return cloneDir(filepath.Join(w.target, importsDir), filepath.Join(w.tmp, importsDir))

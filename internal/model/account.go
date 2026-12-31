@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // Account 是某个聊天软件里的一个可导出账号。
 type Account struct {
@@ -27,6 +30,10 @@ func (a Account) Key() string { return a.Source + ":" + a.ID }
 
 // ExportOptions 控制一次导出行为，各来源按需读取自己认识的字段。
 type ExportOptions struct {
+	// JobID 非空时允许保留未提交的批次。Boundary 在安全边界返回暂停或取消信号。
+	CommitLock sync.Locker
+	JobID      string
+	Boundary   func(completed, total, messages int) error
 	// Full 为 true 时忽略增量水位，全量重导。
 	Full bool
 	// Incremental 为 true 时基于上次水位只导新增。

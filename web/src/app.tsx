@@ -1,3 +1,4 @@
+import { resumable } from "./lib/export-task";
 import { useExportTask } from "./lib/use-export-task";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -31,7 +32,7 @@ export function App() {
   }, [env.data, navigate]);
 
   return (
-    <Shell exporting={task.data?.snapshot.running}>
+    <Shell exportStatus={task.data?.snapshot.running ? "导出中" : resumable(task.data?.snapshot) ? "待继续" : ""}>
       {route.name === "overview" ? <OverviewRoute /> : null}
       {route.name === "chat" ? <ChatRoute /> : null}
       {route.name === "footprint" ? <FootprintRoute /> : null}

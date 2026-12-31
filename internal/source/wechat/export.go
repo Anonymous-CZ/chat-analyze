@@ -71,6 +71,11 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		return nil, err
 	}
 
+	if o.Boundary != nil {
+		if err := o.Boundary(0, -1, 0); err != nil {
+			return nil, err
+		}
+	}
 	p(model.Progress{Phase: "decrypt", Message: "正在解密数据库"})
 	workDir, cleanup, err := s.prepareDecrypted(acc, keys, isV4, p)
 	if err != nil {
@@ -83,6 +88,11 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		return nil, err
 	}
 	defer rd.Close()
+	if o.Boundary != nil {
+		if err := o.Boundary(0, -1, 0); err != nil {
+			return nil, err
+		}
+	}
 
 	manifest := archive.Manifest{
 		Source:      "wechat",
@@ -104,121 +114,70 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		manifest.Full = false
 	}
 
-	target := filepath.Join(dst, "wechat", safeName(acc.ID))
-	w, err := archive.NewMergeWriter(target, manifest, archive.MergeOptions{
-		Enabled:         merge,
-		ReplaceSessions: sessionSet(o.Sessions),
-	})
-	if err != nil {
-		return nil, err
-	}
-
+	target := filepath.Join(dst, "wechat", archive.AccountDir(acc.ID))
 	svc := s.newMediaService(acc, o)
 	sessions, err := rd.Sessions()
 	if err != nil {
-		w.Abort()
 		return nil, fmt.Errorf("读取会话列表失败: %w", err)
 	}
 	if merge {
 		sessions, err = filterSessions(sessions, o.Sessions)
 		if err != nil {
-			w.Abort()
 			return nil, err
 		}
 	}
 
-	// 会话与成员先落盘：即使消息阶段中断，已导出的部分仍可浏览。
+	if merge && len(sessions) != len(sessionSet(o.Sessions)) {
+		return nil, errors.New("部分选中会话不存在，已停止合并")
+	}
 	for i := range sessions {
+		if i%32 == 0 && o.Boundary != nil {
+			if err := o.Boundary(0, -1, 0); err != nil {
+				return nil, err
+			}
+		}
 		if members, merr := rd.Members(sessions[i].ID); merr == nil && len(members) > 0 {
 			sessions[i].Members = members
 			sessions[i].MemberCount = len(members)
 		}
-		if err := w.WriteSession(sessions[i]); err != nil {
-			w.Abort()
-			return nil, err
-		}
 	}
-
-	// 同一张表情会在会话里反复出现：按 md5 记下已处理结果，只下载一次。
 	cache := newStickerCache()
 	voices := &voiceStats{}
-
-	workers := o.MediaWorkers
-	if workers < 1 {
-		workers = 1
-	}
-	sink := &lockedSink{w: w}
-
-	total := len(sessions)
-	for i, ses := range sessions {
-		if err := ctx.Err(); err != nil {
-			w.Abort()
-			return nil, err
-		}
-		p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Title()})
-
-		// 附件处理放进并发管线后，消息写入顺序由 collector 保证；
-		// 这里只在每条消息落盘时累计附件数，用限频的 media 事件让进度条继续动。
-		attachments := 0
-		nextMediaEvent := 200
-		err := runMediaPipeline(ctx, workers,
-			func(emit func(model.Message) error) error {
-				return rd.Messages(ses.ID, emit)
-			},
-			func(m *model.Message) {
-				s.attachMedia(sink, svc, rd, m, cache, voices)
-			},
-			func(m model.Message) error {
-				attachments += len(m.Attachments)
-				if attachments >= nextMediaEvent {
-					nextMediaEvent += 200
-					p(model.Progress{Phase: "media", Current: attachments,
-						Message: fmt.Sprintf("已处理 %d 个附件", attachments)})
+	counts := map[string]int{}
+	attachments, nextMediaEvent := 0, 200
+	run := archive.SessionExport{Sessions: sessions, Progress: p, Read: rd.Messages, Process: func(w *archive.Writer, batch []model.Message) error {
+		sink := &lockedSink{w: w}
+		err := runMediaPipeline(ctx, o.MediaWorkers, func(emit func(model.Message) error) error {
+			for _, m := range batch {
+				if err := emit(m); err != nil {
+					return err
 				}
-				return w.WriteMessage(m)
-			},
-		)
-		if err != nil {
-			// 单个会话失败不应中断整个导出：记录后继续，用户可在日志里定位。
-			p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Title(), Err: err.Error()})
+			}
+			return nil
+		}, func(m *model.Message) { s.attachMedia(sink, svc, rd, m, cache, voices) }, func(m model.Message) error {
+			attachments += len(m.Attachments)
+			if attachments >= nextMediaEvent {
+				nextMediaEvent += 200
+				p(model.Progress{Phase: "media", Current: attachments, Message: fmt.Sprintf("已处理 %d 个附件", attachments)})
+			}
+			return w.WriteMessage(m)
+		})
+		// 断点中的计数与本轮新增数量相加。
+		for k, n := range map[string]int{"wechat:voiceMissing": int(voices.missing.Load()), "wechat:voiceText": int(voices.transcribed.Load()), "wechat:mediaFailed": int(svc.Failures()), "wechat:mediaDeferred": int(svc.DeferredCount())} {
+			if n > counts[k] {
+				prev, _ := strconv.Atoi(manifest.Extra[k])
+				manifest.Extra[k] = strconv.Itoa(prev + n - counts[k])
+				counts[k] = n
+			}
 		}
-	}
-
-	if n := voices.missing.Load(); n > 0 {
-		manifest.Extra["wechat:voiceMissing"] = fmt.Sprint(n)
-	}
-	if n := voices.transcribed.Load(); n > 0 {
-		manifest.Extra["wechat:voiceText"] = fmt.Sprint(n)
-	}
-	if svc.Failures() > 0 {
-		manifest.Extra["wechat:mediaFailed"] = fmt.Sprint(svc.Failures())
-	}
-	if svc.DeferredCount() > 0 {
-		manifest.Extra["wechat:mediaDeferred"] = fmt.Sprint(svc.DeferredCount())
-	}
-	p(model.Progress{Phase: "done", Current: total, Total: total, Message: "导出完成"})
-
-	final, err := w.Commit()
-	if err != nil {
-		return nil, err
-	}
-	return &final, nil
+		return err
+	}}
+	return run.WriteSessions(ctx, target, manifest, archive.MergeOptions{Enabled: merge, ReplaceSessions: sessionSet(o.Sessions)}, o)
 }
 
 func isV4Dir(dir string) bool {
 	st, err := os.Stat(filepath.Join(dir, "db_storage"))
 	return err == nil && st.IsDir()
-}
-
-func safeName(s string) string {
-	bad := `<>:"/\|?*`
-	out := strings.Map(func(r rune) rune {
-		if strings.ContainsRune(bad, r) || r < 32 {
-			return '_'
-		}
-		return r
-	}, s)
-	return strings.Trim(out, ". ")
 }
 
 // resolveKeys 取数据库密钥。已有的归档目录（已解密过）不需要密钥。

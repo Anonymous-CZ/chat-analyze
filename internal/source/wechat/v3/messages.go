@@ -62,7 +62,8 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 						&createAt, &seq, &talker, &content, &rawExtra)
 				}
 				if scanErr != nil {
-					continue
+					rows.Close()
+					return scanErr
 				}
 				n++
 				lastID = localID

@@ -211,7 +211,7 @@ func (r *Reader) Messages(cid string, fn func(model.Message) error) error {
 			ptrs[i] = &vals[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			continue
+			return err
 		}
 		row := make(map[string]any, len(cols))
 		for i, c := range cols {

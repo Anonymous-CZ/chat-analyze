@@ -149,11 +149,15 @@ func New(cfg Config) (*Service, error) {
 		}
 		return ""
 	})
+	if err := s.restoreJob(); err != nil {
+		s.job.snap = ExportSnapshot{Status: "blocked", Problems: []string{err.Error()}}
+	}
 	return s, nil
 }
 
 // Close 释放资源。
 func (s *Service) Close() error {
+	s.closeExport()
 	if s.stickers != nil {
 		_ = s.stickers.Close()
 	}

@@ -36,7 +36,7 @@ func (d *demoExport) Export(ctx context.Context, _ model.Account, _ string, opts
 }
 
 func TestExportLifecycle(t *testing.T) {
-	s := &Service{}
+	s := &Service{cfg: Config{DataRoot: t.TempDir()}}
 	req := ExportRequest{Accounts: []string{"wechat:a", "wechat:missing"}, Dest: t.TempDir(), Speed: "balanced"}
 	prev := ""
 	for _, status := range []string{"failed", "cancelled", "warning", "succeeded"} {
@@ -90,6 +90,9 @@ func TestExportLifecycle(t *testing.T) {
 		}
 		if status == "succeeded" && (!end.Partial || end.Request.Dest == end.Dest) {
 			t.Fatal(end)
+		}
+		if status == "failed" && !s.CancelExport(end.JobID) {
+			t.Fatal("discard failed job")
 		}
 		prev = end.JobID
 	}

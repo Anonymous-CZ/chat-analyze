@@ -1,7 +1,7 @@
 import type { useExportTask } from "../lib/use-export-task";
-import { exportLabel } from "../lib/export-task";
+import { exportLabel, resumable } from "../lib/export-task";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square, Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { phaseLabel } from "../lib/export-log";
@@ -52,7 +52,9 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
 
   const accounts = list.data?.accounts ?? [];
   const running = snap?.running ?? false;
-  const locked = !snap || running || task.pending || task.offline;
+  const waiting = resumable(snap);
+  const occupied = running || waiting;
+  const locked = !snap || occupied || snap.status === "blocked" || task.pending || task.offline;
   // 导出到当前数据根 = 合并进主归档；改到别的目录才是独立快照。
   const mergeMode = scope === "sessions" && samePathLike(opts.dest, env.data?.dataRoot ?? "");
 
@@ -62,7 +64,7 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
   const ratio = useMemo(() => {
     if (!snap || snap.total <= 0) return 0;
     const inAccount = snap.accountProgress ?? 0;
-    return Math.min(snap.running ? 0.99 : 1, (snap.done + snap.failed + inAccount) / snap.total);
+    return Math.min(snap.running || resumable(snap) ? 0.99 : 1, (snap.done + inAccount) / snap.total);
   }, [snap]);
   const stageText = running && snap?.phase !== "done" ? phaseLabel(snap?.phase) : "";
 
@@ -82,7 +84,7 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
   // 仅还原进行中的请求。历史完成记录不应覆盖下一次导出的默认值。
   useEffect(() => {
     const req = snap?.request;
-    if (!req || !snap.running || restored.current === snap.jobId) return;
+    if (!req || !occupied || restored.current === snap.jobId) return;
     restored.current = snap.jobId;
     setScope(req.sessions?.length ? "sessions" : "account");
     setPicked(req.accounts);
@@ -95,7 +97,7 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
       speed: req.speed ?? "safe",
       deferImages: !!req.deferImages,
     });
-  }, [snap]);
+  }, [snap, occupied]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -109,6 +111,12 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
       setPicked((prev) => prev.slice(0, 1));
       setPickedSessions([]);
     }
+  };
+
+  const control = (action: "pause" | "resume" | "cancel") => {
+    if (action === "cancel" && !window.confirm("取消会删除未提交的导出断点，已完成账号和原归档会保留。确定取消？")) return;
+    setErr("");
+    void task.submit(action).catch(e => setErr(e instanceof Error ? e.message : String(e)));
   };
 
   const start = async () => {
@@ -199,9 +207,11 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
         <p role="alert" className="mt-3 text-small text-warning">任务状态暂不可用，正在重连。下方为上次已知状态，请勿重复启动。</p>
       ) : !snap || task.pending ? (
         <p role="status" className="mt-3 text-small text-secondary">正在确认后台任务…</p>
-      ) : running ? (
+      ) : snap.status === "blocked" ? (
+        <p role="alert" className="mt-3 text-small text-danger">无法读取导出断点，已禁止覆盖。{snap.problems?.join(" ")}</p>
+      ) : occupied ? (
         <p role="status" className="mt-3 break-all text-small text-accent">
-          {exportLabel(snap)} · {snap.current || snap.request?.accounts.join("、")} · 可切换页面或刷新，请保持后台程序运行
+          {exportLabel(snap)} · {snap.current || snap.request?.accounts.join("、")} · {waiting ? "仅手动继续，不会自动启动" : "可切换页面或刷新"}
         </p>
       ) : null}
 
@@ -302,19 +312,27 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
 
       <Panel className="mt-4 p-4">
         <div className="flex flex-wrap items-center gap-3">
-          {running ? (
+          {occupied && snap ? (
             <>
-              <Button variant="danger" size="sm" disabled={snap?.status !== "running" || task.pending || task.offline}
-                onClick={() => {
-                  setErr("");
-                  void task.submit().catch(e => setErr(String(e)));
-                }}>
-                <Square className="h-3 w-3" />
-                取消
+              {waiting ? (
+                <Button variant="primary" size="sm" disabled={task.pending || task.offline} onClick={() => control("resume")}>
+                  <Play className="h-3 w-3" />
+                  {snap.status === "failed" ? "重试未完成部分" : "继续导出"}
+                </Button>
+              ) : (
+                <Button variant="secondary" size="sm" disabled={task.pending || task.offline || ["pausing", "cancelling"].includes(snap.status)}
+                  onClick={() => control("pause")}>
+                  <Pause className="h-3 w-3" />
+                  {snap.status === "pausing" ? "等待安全暂停" : "暂停"}
+                </Button>
+              )}
+              <Button variant="danger" size="sm" disabled={snap.status === "cancelling" || task.pending || task.offline}
+                onClick={() => control("cancel")}>
+                <Square className="h-3 w-3" />取消
               </Button>
-              <span className="text-small text-secondary">
-                {stageText ? `${stageText} · ` : ""}
-                {snap?.message || snap?.current || "正在导出…"}
+              <span className="min-w-0 break-all text-small text-secondary">
+                {running && stageText ? `${stageText} · ` : ""}
+                {snap.message || snap.current || exportLabel(snap)}
               </span>
             </>
           ) : (
@@ -352,7 +370,7 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
               {snap.partial ? <Badge tone="accent">片段快照</Badge> : null}
             </span>
             <span className="text-tertiary tnum">
-              {Math.round(ratio * 100)}% · {snap.done + snap.failed}/{snap.total} 个账号
+              {Math.round(ratio * 100)}% · {snap.done}/{snap.total} 个账号已提交
               {snap.failed > 0 ? ` · ${snap.failed} 失败` : ""}
               {snap.running && (snap.steps ?? 0) > 0
                 ? ` · 会话 ${snap.step ?? 0}/${snap.steps}`
@@ -369,6 +387,14 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
           <div className="mt-2 break-all text-micro text-secondary">
             {snap.request?.accounts.join("、")} · {snap.request?.sessions?.length ? `${snap.request.sessions.length} 个会话` : "整账号"} · {snap.dest}
           </div>
+          {occupied && (
+            <div className="mt-3 space-y-1 rounded-md bg-inset px-3 py-2 text-micro text-secondary">
+              <p className="text-primary">已提交 {snap.done}/{snap.total} 个账号 · 当前账号已保存 {snap.savedSessions} 个会话，当前会话已保存 {snap.savedMessages} 条</p>
+              <p>微信与钉钉每 256 条或会话结束保存一次。解密、目录提交、索引和表情同步需等当前步骤结束。重启后需手动继续，可能重新解密并校验消息。</p>
+              <p>按首次读取的会话清单继续，已完成会话保持当时内容。新会话和后续新增消息请在下次导出更新。未完成的归档与断点保存在本机，取消会清除临时进度。</p>
+            </div>
+          )}
+          {snap.warnings?.map(w => <p key={w} className="text-small text-warning">{w}</p>)}
           {snap.problems?.map((problem, i) => (
             <p key={i} className="break-all text-small text-danger">{problem}</p>
           ))}
@@ -376,7 +402,7 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
             ref={logRef}
             className="mt-3 max-h-[220px] overflow-y-auto rounded-md bg-inset p-3 font-mono text-micro leading-relaxed text-secondary"
           >
-            {logs.length === 0 ? <span className="text-tertiary">等待输出…</span> : null}
+            {logs.length === 0 && running ? <span className="text-tertiary">等待输出…</span> : null}
             {logs.map((line, i) => (
               <div key={i} className={line.startsWith("!") ? "text-danger" : undefined}>
                 {line}

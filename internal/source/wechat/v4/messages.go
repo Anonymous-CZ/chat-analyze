@@ -59,7 +59,8 @@ func (r *Reader) Messages(sessionID string, fn func(model.Message) error) error 
 				var content, packed []byte
 				if err := rows.Scan(&rr.localID, &rr.sortSeq, &rr.serverID, &rr.localType,
 					&rr.sender, &rr.createAt, &content, &packed); err != nil {
-					continue
+					rows.Close()
+					return err
 				}
 				rr.content, rr.packed = content, packed
 				n++

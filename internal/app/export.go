@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,12 +65,19 @@ type ExportEvent struct {
 
 // ExportSnapshot 是任务整体状态。
 type ExportSnapshot struct {
-	JobID    string         `json:"jobId"`
-	Status   string         `json:"status"`
-	Request  *ExportRequest `json:"request,omitempty"`
-	Problems []string       `json:"problems,omitempty"`
-	Running  bool           `json:"running"`
-	Dest     string         `json:"dest"`
+	Revision      int             `json:"revision"`
+	Completed     map[string]bool `json:"completed,omitempty"`
+	SavedSessions int             `json:"savedSessions"`
+	SavedMessages int             `json:"savedMessages"`
+	Indexed       bool            `json:"indexed,omitempty"`
+	StickersDone  bool            `json:"stickersDone,omitempty"`
+	Warnings      []string        `json:"warnings,omitempty"`
+	JobID         string          `json:"jobId"`
+	Status        string          `json:"status"`
+	Request       *ExportRequest  `json:"request,omitempty"`
+	Problems      []string        `json:"problems,omitempty"`
+	Running       bool            `json:"running"`
+	Dest          string          `json:"dest"`
 	// Total/Done/Failed 是账号维度的计数。
 	Total   int    `json:"total"`
 	Done    int    `json:"done"`
@@ -96,12 +104,14 @@ type ExportSnapshot struct {
 const maxExportEvents = 400
 
 type exportJob struct {
-	mu      sync.Mutex
-	running bool
-	cancel  context.CancelFunc
-	events  []ExportEvent
-	nextID  int
-	snap    ExportSnapshot
+	locks    []*os.File
+	finished chan struct{}
+	mu       sync.Mutex
+	running  bool
+	cancel   context.CancelFunc
+	events   []ExportEvent
+	nextID   int
+	snap     ExportSnapshot
 }
 
 // ExportEnv 是导出页需要的环境信息。
@@ -147,12 +157,8 @@ func (s *Service) startExport(req ExportRequest, expected string, sources []sour
 	if len(req.Accounts) == 0 {
 		return errors.New("没有选择任何账号")
 	}
-	seen := make(map[string]bool)
-	for _, key := range req.Accounts {
-		if seen[key] {
-			return errors.New("不能重复选择同一个账号")
-		}
-		seen[key] = true
+	if err := validateTargets(req); err != nil {
+		return err
 	}
 	partial := len(req.Sessions) > 0
 	if partial && len(req.Accounts) != 1 {
@@ -180,7 +186,7 @@ func (s *Service) startExport(req ExportRequest, expected string, sources []sour
 	}
 
 	s.job.mu.Lock()
-	if s.job.running {
+	if s.job.running || pending(s.job.snap.Status) || s.job.snap.Status == "blocked" {
 		s.job.mu.Unlock()
 		return errBusy
 	}
@@ -205,22 +211,35 @@ func (s *Service) startExport(req ExportRequest, expected string, sources []sour
 	// 导出到别处没有可合并的旧归档，写成独立快照，避免误覆盖别人的归档。
 	snapshot := partial && !SamePath(dest, s.cfg.DataRoot)
 	if snapshot {
-		dest = filepath.Join(dest, "partial-"+time.Now().Format("20060102-150405"))
+		dest = filepath.Join(dest, "partial-"+time.Now().Format("20060102-150405")+"-"+fmt.Sprintf("%x", id[:4]))
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	s.job.running = true
-	s.job.cancel = cancel
+	abs, err := filepath.Abs(dest)
+	if err != nil {
+		s.job.mu.Unlock()
+		return err
+	}
+	if err = os.MkdirAll(abs, 0755); err != nil {
+		s.job.mu.Unlock()
+		return err
+	}
+	defer s.job.mu.Unlock()
+	if err = s.claimLocked(abs); err != nil {
+		return err
+	}
+	prev, events, next := s.job.snap, s.job.events, s.job.nextID
 	s.job.events = nil
 	s.job.nextID = 0
 	s.job.snap = ExportSnapshot{
 		JobID: fmt.Sprintf("%x", id), Status: "running", Request: &req,
-		Running: true, Dest: dest, Total: len(req.Accounts), StartedAt: time.Now(),
-		Partial: snapshot,
+		Running: true, Dest: abs, Total: len(req.Accounts), StartedAt: time.Now(),
+		Partial: snapshot, Completed: map[string]bool{},
 	}
-	s.job.mu.Unlock()
-
-	go func() { defer cancel(); s.runExport(ctx, req, dest, snapshot, sources) }()
+	if err = s.launchLocked(sources); err != nil {
+		s.job.snap, s.job.events, s.job.nextID = prev, events, next
+		s.releaseLocked()
+		return err
+	}
 	return nil
 }
 
@@ -283,32 +302,25 @@ func SpeedWorkers(speed string) int {
 	}
 }
 
-// CancelExport 取消当前任务（已写入的文件保留）。
-func (s *Service) CancelExport(id string) bool {
-	s.job.mu.Lock()
-	defer s.job.mu.Unlock()
-	if id == "" || id != s.job.snap.JobID || s.job.snap.Status != "running" {
-		return false
-	}
-	s.job.snap.Status = "cancelling"
-	s.job.cancel()
-	return true
+func (s *Service) snapshotLocked() ExportSnapshot {
+	snap := s.job.snap
+	snap.NextID = s.job.nextID
+	snap.Completed = maps.Clone(snap.Completed)
+	return snap
 }
 
 // ExportSnapshot 返回当前状态。
 func (s *Service) ExportSnapshot() ExportSnapshot {
 	s.job.mu.Lock()
 	defer s.job.mu.Unlock()
-	snap := s.job.snap
-	snap.NextID = s.job.nextID
-	return snap
+	return s.snapshotLocked()
 }
 
 // ExportEvents 返回 ID 大于 since 的事件。
 func (s *Service) ExportEvents(since int, id string) ([]ExportEvent, ExportSnapshot) {
 	s.job.mu.Lock()
 	defer s.job.mu.Unlock()
-	if id != s.job.snap.JobID {
+	if id != s.job.snap.JobID || since > s.job.nextID {
 		since = 0
 	}
 	out := make([]ExportEvent, 0, len(s.job.events))
@@ -317,9 +329,7 @@ func (s *Service) ExportEvents(since int, id string) ([]ExportEvent, ExportSnaps
 			out = append(out, e)
 		}
 	}
-	snap := s.job.snap
-	snap.NextID = s.job.nextID
-	return out, snap
+	return out, s.snapshotLocked()
 }
 
 func (s *Service) emit(kind, account, text string, p model.Progress) {
@@ -341,6 +351,10 @@ func (s *Service) emit(kind, account, text string, p model.Progress) {
 
 func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string, snapshot bool, sources []source.Source) {
 	defer s.finishExport(ctx, req, dest, snapshot)
+	initial := s.ExportSnapshot()
+	if initial.Done == initial.Total {
+		return
+	}
 	withMedia := true
 	if req.WithMedia != nil {
 		withMedia = *req.WithMedia
@@ -361,6 +375,12 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 	}
 
 	for _, key := range req.Accounts {
+		if initial.Completed[key] {
+			continue
+		}
+		if s.boundary(0, -1, 0) != nil {
+			return
+		}
 		if ctx.Err() != nil {
 			s.emit("log", key, "已取消", model.Progress{Phase: "cancel"})
 			return
@@ -387,17 +407,25 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 		}
 
 		s.job.mu.Lock()
+		if s.job.snap.Current != key {
+			s.job.snap.SavedSessions, s.job.snap.SavedMessages = 0, 0
+		}
 		s.job.snap.Current = key
 		// 换账号时清空上一个账号的会话进度，否则进度条会从 100% 往回掉。
 		s.job.snap.Step, s.job.snap.Steps = 0, 0
 		s.job.snap.AccountProgress = 0
 		s.job.snap.Phase = "start"
 		s.job.snap.Message = fmt.Sprintf("开始导出 %s", acc.DisplayName)
+		persistErr := s.saveLocked()
 		s.job.mu.Unlock()
+		if persistErr != nil {
+			s.countFailed(key, persistErr.Error())
+			return
+		}
 		s.emit("phase", key, fmt.Sprintf("开始导出 %s", acc.DisplayName), model.Progress{Phase: "start"})
 
 		manifest, err := src.Export(ctx, acc, dest, model.ExportOptions{
-			Full:         req.Full,
+			JobID: initial.JobID, Boundary: s.boundary, CommitLock: &s.syncMu, Full: req.Full,
 			WithMedia:    withMedia,
 			FFmpegPath:   s.cfg.FFmpegPath,
 			MediaWorkers: SpeedWorkers(req.Speed),
@@ -425,7 +453,7 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 		})
 
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, errPause) {
 				return
 			}
 			s.countFailed(key, err.Error())
@@ -433,11 +461,27 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 		}
 
 		s.job.mu.Lock()
+		if s.job.snap.Completed == nil {
+			s.job.snap.Completed = map[string]bool{}
+		}
+		s.job.snap.Completed[key] = true
 		s.job.snap.Done++
+		s.job.snap.Current = ""
+		s.job.snap.SavedSessions, s.job.snap.SavedMessages = 0, 0
+		s.job.snap.Indexed = false
+		s.job.snap.StickersDone = false
+		if manifest.Extra["wechat:mediaFailed"] != "" && manifest.Extra["wechat:mediaFailed"] != "0" {
+			s.job.snap.Warnings = append(s.job.snap.Warnings, key+" 有附件未还原")
+		}
 		// 账号已完成，账号内进度归零，避免前端把它重复加到整体百分比里。
 		s.job.snap.Step, s.job.snap.Steps = 0, 0
 		s.job.snap.AccountProgress = 0
+		saveErr := s.saveLocked()
 		s.job.mu.Unlock()
+		if saveErr != nil {
+			s.emit("error", key, saveErr.Error(), model.Progress{})
+			return
+		}
 		msg := fmt.Sprintf("完成：%d 个会话 / %d 条消息 / %d 个附件",
 			manifest.Sessions, manifest.Messages, manifest.Attachments)
 		if len(req.Sessions) > 0 && !snapshot {
@@ -539,52 +583,73 @@ func (s *Service) fetchStickersAfterExport(dest string) {
 // 收尾仍占用任务槽，避免索引及表情日志串到下一任务。
 func (s *Service) finishExport(ctx context.Context, req ExportRequest, dest string, snapshot bool) {
 	s.job.mu.Lock()
-	snap := &s.job.snap
-	snap.Status = "finalizing"
-	snap.Current = ""
-	snap.Step, snap.Steps, snap.AccountProgress = 0, 0, 0
-	snap.Phase, snap.Message = "index", "正在同步索引"
-	done, failed, total := snap.Done, snap.Failed, snap.Total
-	cancelled := ctx.Err() != nil
-	s.job.mu.Unlock()
-
-	if snapshot {
-		if done > 0 {
-			s.emit("log", "", "片段快照："+dest, model.Progress{Phase: "partial"})
-		}
-	} else if done > 0 && SamePath(dest, s.cfg.DataRoot) {
-		// 中途取消也要同步已经成功的账号。
-		if _, err := s.Sync(context.Background()); err != nil {
-			s.emit("error", "", "索引同步失败："+err.Error(), model.Progress{Phase: "index"})
-		} else {
-			s.emit("log", "", "索引已更新", model.Progress{Phase: "index"})
-			if req.DownloadStickers && !cancelled {
-				s.job.mu.Lock()
-				snap.Phase, snap.Message = "stickers", "正在下载表情"
-				s.job.mu.Unlock()
-				s.fetchStickersAfterExport(dest)
-			}
-		}
-	} else if done > 0 {
-		s.emit("log", "", "导出到其它目录，未更新主索引或下载表情", model.Progress{Phase: "index"})
+	j := &s.job.snap
+	if j.Status != "pausing" && j.Status != "cancelling" {
+		j.Status = "finalizing"
+		j.Phase, j.Message = "index", "正在同步索引"
 	}
-
-	s.emit("done", "", fmt.Sprintf("任务结束：成功 %d / 失败 %d / 共 %d 个账号", done, failed, total), model.Progress{Phase: "done"})
+	done, failed, total := j.Done, j.Failed, j.Total
+	indexNeeded := !snapshot && done > 0 && SamePath(dest, s.cfg.DataRoot)
+	indexed, stickers := j.Indexed, j.StickersDone
+	s.job.mu.Unlock()
+	var finishErr error
+	if indexNeeded && !indexed && !errors.Is(s.boundary(0, -1, 0), errPause) {
+		if _, err := s.Sync(context.Background()); err != nil {
+			finishErr = fmt.Errorf("索引同步失败: %w", err)
+		} else {
+			s.job.mu.Lock()
+			j.Indexed = true
+			finishErr = s.saveLocked()
+			s.job.mu.Unlock()
+			s.emit("log", "", "索引已更新", model.Progress{Phase: "index"})
+		}
+	}
+	if indexNeeded && req.DownloadStickers && !stickers && finishErr == nil && s.boundary(0, -1, 0) == nil {
+		s.job.mu.Lock()
+		j.Phase, j.Message = "stickers", "正在下载表情"
+		s.job.mu.Unlock()
+		s.fetchStickersAfterExport(dest)
+		s.job.mu.Lock()
+		j.StickersDone = true
+		if len(j.Problems) > 0 && j.Status == "pausing" {
+			j.Warnings = append(j.Warnings, "表情同步出现异常，请查看日志")
+		}
+		s.job.mu.Unlock()
+	}
+	if finishErr != nil {
+		s.emit("error", "", finishErr.Error(), model.Progress{Phase: "index"})
+	}
+	s.emit("done", "", fmt.Sprintf("本轮成功 %d / 失败 %d / 共 %d 个账号", done, failed, total), model.Progress{Phase: "done"})
 	s.job.mu.Lock()
 	defer s.job.mu.Unlock()
+	defer close(s.job.finished)
+	defer s.releaseLocked()
 	switch {
-	case cancelled:
-		snap.Status = "cancelled"
-	case failed > 0 || done != total:
-		snap.Status = "failed"
-	case len(snap.Problems) > 0:
-		snap.Status = "warning"
+	case j.Status == "pausing":
+		j.Status = "paused"
+	case ctx.Err() != nil || j.Status == "cancelling":
+		j.Status = "cancelled"
+		if err := s.discardLocked(); err != nil {
+			j.Problems = append(j.Problems, err.Error())
+		}
+	case failed > 0 || done != total || finishErr != nil:
+		j.Status = "failed"
+	case len(j.Problems) > 0 || len(j.Warnings) > 0:
+		j.Status = "warning"
 	default:
-		snap.Status = "succeeded"
+		j.Status = "succeeded"
 	}
 	s.job.running = false
 	s.job.cancel = nil
-	snap.Running = false
-	snap.EndedAt = time.Now()
-	snap.Phase, snap.Message = "done", ""
+	j.Running = false
+	if !pending(j.Status) {
+		j.EndedAt = time.Now()
+		j.Current = ""
+		j.Phase = "done"
+	}
+	j.Message = ""
+	if err := s.saveLocked(); err != nil {
+		j.Status = "interrupted"
+		j.Problems = append(j.Problems, err.Error())
+	}
 }

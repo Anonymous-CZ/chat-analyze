@@ -5,6 +5,7 @@ import { mergeExportFeed, type ExportFeed } from "./export-task";
 import { invalidateIndex } from "./index-cache";
 import type { ExportStartInput } from "./types";
 
+type Command = ExportStartInput | "pause" | "resume" | "cancel";
 const queryKey = ["export-task"];
 
 // 订阅跟随应用。只有显式操作才发 POST，断线和重新挂载只补读事件。
@@ -31,8 +32,9 @@ export function useExportTask(visible: boolean) {
     if (visible) void qc.invalidateQueries({ queryKey });
   }, [visible, qc]);
   useEffect(() => {
-    if (!snap?.jobId || snap.running || finished.current === snap.jobId) return;
-    finished.current = snap.jobId;
+    const version = snap?.jobId + "/" + snap?.revision;
+    if (!snap?.jobId || snap.running || finished.current === version) return;
+    finished.current = version;
     void invalidateIndex(qc);
     for (const key of ["export-env", "export-accounts", "export-sessions"]) {
       void qc.invalidateQueries({ queryKey: [key] });
@@ -43,16 +45,16 @@ export function useExportTask(visible: boolean) {
   const action = useMutation({
     retry: false,
     networkMode: "always",
-    mutationFn: async (input?: ExportStartInput) => {
+    mutationFn: async (input: Command) => {
       if (!snap || feed.isError) throw new Error("请等待任务状态恢复");
-      if (input) await api.exportStart(input, snap.jobId);
-      else await api.exportCancel(snap.jobId);
+      if (typeof input === "string") await api.exportControl(input, snap.jobId, snap.revision);
+      else await api.exportStart(input, snap.jobId);
     },
     onSettled: async () => {
       await qc.invalidateQueries({ queryKey });
     },
   });
-  async function submit(input?: ExportStartInput) {
+  async function submit(input: Command) {
     if (lock.current) return;
     lock.current = true;
     try {

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
 	"time"
 
 	"github.com/chenz/chat-analyze/internal/archive"
@@ -79,6 +79,11 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		return nil, err
 	}
 
+	if o.Boundary != nil {
+		if err := o.Boundary(0, -1, 0); err != nil {
+			return nil, err
+		}
+	}
 	p(model.Progress{Phase: "decrypt", Message: "正在解密钉钉数据库"})
 	tmp, err := os.MkdirTemp("", "chat-analyze-dingtalk-*")
 	if err != nil {
@@ -96,9 +101,14 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		return nil, err
 	}
 	defer rd.Close()
+	if o.Boundary != nil {
+		if err := o.Boundary(0, -1, 0); err != nil {
+			return nil, err
+		}
+	}
 
-	target := filepath.Join(dst, "dingtalk", safeName(acc.ID))
-	w, err := archive.NewWriter(target, archive.Manifest{
+	target := filepath.Join(dst, "dingtalk", archive.AccountDir(acc.ID))
+	manifest := archive.Manifest{
 		Source:      "dingtalk",
 		Account:     acc.ID,
 		DisplayName: acc.DisplayName,
@@ -108,48 +118,26 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 		ExportedAt:  time.Now(),
 		Full:        true,
 		Extra:       map[string]string{"dingtalk:format": fmt.Sprintf("v%d", info.Version)},
-	})
-	if err != nil {
-		return nil, err
 	}
-
 	sessions, err := rd.Conversations()
 	if err != nil {
-		w.Abort()
 		return nil, fmt.Errorf("读取钉钉会话失败: %w", err)
 	}
-	for _, ses := range sessions {
-		if err := w.WriteSession(ses); err != nil {
-			w.Abort()
-			return nil, err
-		}
-	}
-
 	svc := media.NewService(o.FFmpegPath, media.ImageKey{})
 	svc.DeferImages = o.DeferImages
-	total := len(sessions)
-	for i, ses := range sessions {
-		if err := ctx.Err(); err != nil {
-			w.Abort()
-			return nil, err
-		}
-		p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Name})
-
-		err := rd.Messages(ses.ID, func(m model.Message) error {
+	run := archive.SessionExport{Sessions: sessions, Progress: p, Read: rd.Messages, Process: func(w *archive.Writer, batch []model.Message) error {
+		for _, m := range batch {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			s.attachMedia(w, svc, &m)
-			return w.WriteMessage(m)
-		})
-		if err != nil {
-			p(model.Progress{Phase: "parse", Current: i + 1, Total: total, Message: ses.Name, Err: err.Error()})
+			if err := w.WriteMessage(m); err != nil {
+				return err
+			}
 		}
-	}
-
-	p(model.Progress{Phase: "done", Current: total, Total: total, Message: "导出完成"})
-	final, err := w.Commit()
-	if err != nil {
-		return nil, err
-	}
-	return &final, nil
+		return nil
+	}}
+	return run.WriteSessions(ctx, target, manifest, archive.MergeOptions{}, o)
 }
 
 func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, m *model.Message) {
@@ -229,15 +217,4 @@ func (s *Source) Diagnose(ctx context.Context) []source.Check {
 	}
 	checks = append(checks, source.Check{Name: "数据库密钥", Status: keyStatus, Detail: keyDetail})
 	return checks
-}
-
-func safeName(s string) string {
-	bad := `<>:"/\|?*`
-	out := strings.Map(func(r rune) rune {
-		if strings.ContainsRune(bad, r) || r < 32 {
-			return '_'
-		}
-		return r
-	}, s)
-	return strings.Trim(out, ". ")
 }

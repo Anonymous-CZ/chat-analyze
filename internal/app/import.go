@@ -149,6 +149,21 @@ func (s *Service) ImportText(ctx context.Context, req ImportRequest) (ImportResu
 	dir := filepath.Join(s.cfg.DataRoot, req.Source, req.Account)
 
 	// 同一时刻只允许一个导入：两次并发写入会打乱去重与版本号。
+	s.activityMu.Lock()
+	defer s.activityMu.Unlock()
+	s.job.mu.Lock()
+	occupied := s.job.running || pending(s.job.snap.Status)
+	s.job.mu.Unlock()
+	if occupied {
+		return res, errors.New("导出任务仍有未完成的断点，请继续或取消后再导入")
+	}
+	s.job.mu.Lock()
+	lockErr := s.claimLocked(s.cfg.DataRoot)
+	s.job.mu.Unlock()
+	if lockErr != nil {
+		return res, lockErr
+	}
+	defer func() { s.job.mu.Lock(); s.releaseLocked(); s.job.mu.Unlock() }()
 	s.importMu.Lock()
 	merged, err := importer.Merge(importer.Options{
 		Dir:           dir,

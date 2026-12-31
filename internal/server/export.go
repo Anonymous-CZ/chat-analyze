@@ -74,9 +74,30 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": nonNil(events), "snapshot": snap})
 }
 
+func (s *Server) handleExportPause(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.PauseExport(r.URL.Query().Get("jobId")); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.svc.ExportSnapshot())
+}
+func (s *Server) handleExportResume(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	revision, err := strconv.Atoi(q.Get("revision"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "缺少断点版本")
+		return
+	}
+	if err := s.svc.ResumeExport(q.Get("jobId"), revision); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.svc.ExportSnapshot())
+}
+
 func (s *Server) handleExportCancel(w http.ResponseWriter, r *http.Request) {
 	if !s.svc.CancelExport(r.URL.Query().Get("jobId")) {
-		writeError(w, http.StatusConflict, "任务已变化或进入收尾，未取消")
+		writeError(w, http.StatusConflict, "任务已变化或断点被占用，未取消")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

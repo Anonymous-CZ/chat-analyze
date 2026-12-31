@@ -230,7 +230,11 @@ export interface ExportEvent {
 
 export interface ExportSnapshot {
   jobId: string;
-  status: "" | "running" | "cancelling" | "finalizing" | "cancelled" | "succeeded" | "failed" | "warning";
+  revision: number;
+  savedSessions: number;
+  savedMessages: number;
+  warnings?: string[];
+  status: "" | "blocked" | "pausing" | "paused" | "interrupted" | "resuming" | "running" | "cancelling" | "finalizing" | "cancelled" | "succeeded" | "failed" | "warning";
   request?: ExportStartInput;
   problems?: string[];
   running: boolean;
