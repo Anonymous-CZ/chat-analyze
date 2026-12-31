@@ -1,12 +1,13 @@
-import { invalidateIndex } from "../lib/index-cache";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { useExportTask } from "../lib/use-export-task";
+import { exportLabel } from "../lib/export-task";
+import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { exportLogLine, phaseLabel } from "../lib/export-log";
+import { phaseLabel } from "../lib/export-log";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
-import type { ExportAccount, ExportSnapshot } from "../lib/types";
+import type { ExportAccount } from "../lib/types";
 import { Badge, Button, EmptyState, Panel, Spinner } from "../components/ui";
 import { ImportPanel } from "../components/import-panel";
 import { SessionPicker } from "../components/session-picker";
@@ -19,9 +20,9 @@ import {
 
 // ExportRoute 是面向「不想碰命令行」的用户的导出向导：
 // 探测账号 → 勾选 → 点一下 → 看进度 → 自动建索引。
-export function ExportRoute() {
+export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }) {
   const { navigate } = useApp();
-  const qc = useQueryClient();
+
 
   const env = useQuery({ queryKey: ["export-env"], queryFn: api.exportEnv });
   const list = useQuery({ queryKey: ["export-accounts"], queryFn: api.exportAccounts });
@@ -39,16 +40,19 @@ export function ExportRoute() {
     speed: "safe",
   });
   const patchOpts = (patch: Partial<ExportOptionsState>) => setOpts((v) => ({ ...v, ...patch }));
-  const [snap, setSnap] = useState<ExportSnapshot | null>(null);
-  const [logs, setLogs] = useState<string[]>([]);
+  const snap = task.data?.snapshot;
+  const logs = task.data?.logs ?? [];
+  const [notice, setNotice] = useState("");
+  const restored = useRef("");
   const [err, setErr] = useState("");
   const [elevating, setElevating] = useState(false);
   const [copied, setCopied] = useState(false);
-  const sinceRef = useRef(0);
+
   const logRef = useRef<HTMLDivElement>(null);
 
   const accounts = list.data?.accounts ?? [];
   const running = snap?.running ?? false;
+  const locked = !snap || running || task.pending || task.offline;
   // 导出到当前数据根 = 合并进主归档；改到别的目录才是独立快照。
   const mergeMode = scope === "sessions" && samePathLike(opts.dest, env.data?.dataRoot ?? "");
 
@@ -58,9 +62,9 @@ export function ExportRoute() {
   const ratio = useMemo(() => {
     if (!snap || snap.total <= 0) return 0;
     const inAccount = snap.accountProgress ?? 0;
-    return Math.min(1, (snap.done + snap.failed + inAccount) / snap.total);
+    return Math.min(snap.running ? 0.99 : 1, (snap.done + snap.failed + inAccount) / snap.total);
   }, [snap]);
-  const stageText = running ? phaseLabel(snap?.phase) : "";
+  const stageText = running && snap?.phase !== "done" ? phaseLabel(snap?.phase) : "";
 
   // 首次拿到账号后默认勾选所有可用账号，让「点一下就好」成立。
   useEffect(() => {
@@ -75,34 +79,23 @@ export function ExportRoute() {
     setOpts((v) => ({ ...v, dest: env.data?.dataRoot ?? "" }));
   }, [env.data, opts.dest]);
 
-  // 轮询进度：导出可能十几分钟，轮询比 SSE 更耐断线和后台标签页。
+  // 仅还原进行中的请求。历史完成记录不应覆盖下一次导出的默认值。
   useEffect(() => {
-    if (!running) return;
-    let stop = false;
-    const tick = async () => {
-      const res = await api.exportEvents(sinceRef.current);
-      if (stop) return;
-      sinceRef.current = res.snapshot.nextId;
-      setSnap(res.snapshot);
-      if (res.events.length > 0) {
-        setLogs((prev) => [
-          ...prev,
-          ...res.events.map(exportLogLine).filter(Boolean).slice(-120),
-        ]);
-      }
-      if (!res.snapshot.running) {
-        invalidateIndex(qc);
-        qc.invalidateQueries({ queryKey: ["export-env"] });
-        qc.invalidateQueries({ queryKey: ["export-accounts"] });
-      }
-    };
-    const timer = window.setInterval(tick, 600);
-    void tick();
-    return () => {
-      stop = true;
-      window.clearInterval(timer);
-    };
-  }, [running, qc]);
+    const req = snap?.request;
+    if (!req || !snap.running || restored.current === snap.jobId) return;
+    restored.current = snap.jobId;
+    setScope(req.sessions?.length ? "sessions" : "account");
+    setPicked(req.accounts);
+    setPickedSessions(req.sessions ?? []);
+    setOpts({
+      dest: req.dest || snap.dest,
+      full: req.full,
+      withMedia: req.withMedia ?? true,
+      withStickers: req.downloadStickers,
+      speed: req.speed ?? "safe",
+      deferImages: !!req.deferImages,
+    });
+  }, [snap]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -130,10 +123,9 @@ export function ExportRoute() {
         return;
       }
     }
-    setLogs([]);
-    sinceRef.current = 0;
+    if (locked) return;
     try {
-      const s = await api.exportStart({
+      await task.submit({
         accounts: picked,
         dest: opts.dest,
         full: opts.full,
@@ -143,7 +135,6 @@ export function ExportRoute() {
         speed: opts.speed,
         deferImages: opts.deferImages,
       });
-      setSnap(s);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -166,7 +157,7 @@ export function ExportRoute() {
     setErr("");
     try {
       await api.exportElevate();
-      setLogs((prev) => [...prev, "已在新的管理员窗口中重启，请回到那个窗口继续操作。"]);
+      setNotice("已在新的管理员窗口中重启，请回到那个窗口继续操作。");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -190,7 +181,7 @@ export function ExportRoute() {
               微信 4.x 的密钥需要读取微信进程内存，普通权限可能失败。钉钉导出不受影响。
             </div>
           </div>
-          <Button variant="secondary" size="sm" onClick={elevate} disabled={elevating}>
+          <Button variant="secondary" size="sm" onClick={elevate} disabled={elevating || locked}>
             {elevating ? <Spinner className="h-3 w-3" /> : "以管理员身份重启"}
           </Button>
         </div>
@@ -201,6 +192,17 @@ export function ExportRoute() {
           <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
           未找到 ffmpeg：wxgf 原图与视频缩略图不会被转码，其余内容不受影响。
         </div>
+      ) : null}
+
+      {notice && <p role="status">{notice}</p>}
+      {task.offline ? (
+        <p role="alert" className="mt-3 text-small text-warning">任务状态暂不可用，正在重连。下方为上次已知状态，请勿重复启动。</p>
+      ) : !snap || task.pending ? (
+        <p role="status" className="mt-3 text-small text-secondary">正在确认后台任务…</p>
+      ) : running ? (
+        <p role="status" className="mt-3 break-all text-small text-accent">
+          {exportLabel(snap)} · {snap.current || snap.request?.accounts.join("、")} · 可切换页面或刷新，请保持后台程序运行
+        </p>
       ) : null}
 
       {err ? (
@@ -216,7 +218,7 @@ export function ExportRoute() {
             <span className="text-micro text-tertiary">导出范围</span>
             <Segmented
               value={scope}
-              disabled={running}
+              disabled={locked}
               options={[
                 { key: "account", label: "整账号", hint: "导出该账号的全部会话（现状）" },
                 { key: "sessions", label: "按会话", hint: "只导出勾选的会话，写独立快照" },
@@ -227,7 +229,7 @@ export function ExportRoute() {
               variant="ghost"
               size="sm"
               onClick={() => list.refetch()}
-              disabled={list.isFetching || running}
+              disabled={list.isFetching || locked}
             >
               <RefreshCw className={list.isFetching ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
               重新检测
@@ -261,7 +263,7 @@ export function ExportRoute() {
                 account={a}
                 admin={env.data?.admin ?? true}
                 checked={picked.includes(`${a.source}:${a.id}`)}
-                disabled={!a.available || running}
+                disabled={!a.available || locked}
                 onToggle={() => {
                   const key = `${a.source}:${a.id}`;
                   if (scope === "sessions") {
@@ -284,7 +286,7 @@ export function ExportRoute() {
               account={picked[0] ?? ""}
               value={pickedSessions}
               onChange={setPickedSessions}
-              disabled={running}
+              disabled={locked}
             />
           </div>
         ) : null}
@@ -292,7 +294,7 @@ export function ExportRoute() {
 
       <ExportSettings
         value={opts}
-        running={running}
+        running={locked}
         sessionsMode={scope === "sessions"}
         mergeMode={mergeMode}
         onChange={patchOpts}
@@ -302,7 +304,11 @@ export function ExportRoute() {
         <div className="flex flex-wrap items-center gap-3">
           {running ? (
             <>
-              <Button variant="danger" size="sm" onClick={() => api.exportCancel()}>
+              <Button variant="danger" size="sm" disabled={snap?.status !== "running" || task.pending || task.offline}
+                onClick={() => {
+                  setErr("");
+                  void task.submit().catch(e => setErr(String(e)));
+                }}>
                 <Square className="h-3 w-3" />
                 取消
               </Button>
@@ -318,7 +324,7 @@ export function ExportRoute() {
                 size="md"
                 onClick={start}
                 disabled={
-                  picked.length === 0 || (scope === "sessions" && pickedSessions.length === 0)
+                  locked || picked.length === 0 || (scope === "sessions" && pickedSessions.length === 0)
                 }
                 className="min-w-[140px]"
               >
@@ -328,7 +334,7 @@ export function ExportRoute() {
                   : `开始导出（${picked.length}）`}
               </Button>
               {/* 片段快照不在当前实例的数据根里，点「查看数据」只会看到未更新的主归档。 */}
-              {snap && !snap.running && snap.total > 0 && !snap.partial ? (
+              {snap?.status === "succeeded" && !snap.partial && samePathLike(snap.dest, env.data?.dataRoot ?? "") ? (
                 <Button variant="secondary" size="md" onClick={() => navigate("overview")}>
                   查看数据
                 </Button>
@@ -342,7 +348,7 @@ export function ExportRoute() {
         <Panel className="mt-4 p-5">
           <div className="mb-2 flex items-center justify-between text-small">
             <span className="flex items-center gap-2 text-primary">
-              {snap.running ? "导出中" : snap.failed > 0 ? "已完成（含失败项）" : "已完成"}
+              {exportLabel(snap)}
               {snap.partial ? <Badge tone="accent">片段快照</Badge> : null}
             </span>
             <span className="text-tertiary tnum">
@@ -360,6 +366,12 @@ export function ExportRoute() {
             />
           </div>
 
+          <div className="mt-2 break-all text-micro text-secondary">
+            {snap.request?.accounts.join("、")} · {snap.request?.sessions?.length ? `${snap.request.sessions.length} 个会话` : "整账号"} · {snap.dest}
+          </div>
+          {snap.problems?.map((problem, i) => (
+            <p key={i} className="break-all text-small text-danger">{problem}</p>
+          ))}
           <div
             ref={logRef}
             className="mt-3 max-h-[220px] overflow-y-auto rounded-md bg-inset p-3 font-mono text-micro leading-relaxed text-secondary"
@@ -372,7 +384,7 @@ export function ExportRoute() {
             ))}
           </div>
 
-          {!snap.running && snap.partial ? (
+          {!snap.running && snap.done > 0 && snap.partial ? (
             <div className="mt-3 rounded-md border border-line bg-inset px-3 py-2">
               <div className="flex items-center gap-2">
                 <span className="text-micro text-tertiary">

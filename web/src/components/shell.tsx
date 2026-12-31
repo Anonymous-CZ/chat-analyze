@@ -34,7 +34,7 @@ const NAV: Array<{ name: RouteName; label: string; icon: ReactNode; title?: stri
   },
 ];
 
-export function TopBar() {
+export function TopBar({ exporting }: { exporting?: boolean } = {}) {
   const { route, navigate } = useApp();
   return (
     <header className="fixed inset-x-0 top-0 z-30 flex h-topbar items-center gap-1 overflow-x-auto border-b border-line bg-panel/95 px-2 sm:gap-4 sm:px-4 backdrop-blur">
@@ -57,7 +57,7 @@ export function TopBar() {
             active={route.name === item.name}
             onClick={() => navigate(item.name)}
             icon={item.icon}
-            label={item.label}
+            label={item.name === "export" && exporting ? "导入聊天分析 · 导出中" : item.label}
             title={item.title}
           />
         ))}
@@ -225,12 +225,12 @@ function ThemeButton() {
   );
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, exporting }: { children: ReactNode; exporting?: boolean }) {
   const { route } = useApp();
   const scoped = route.name === "chat" || route.name === "overview" || route.name === "footprint";
   return (
     <div className="min-h-full bg-base">
-      <TopBar />
+      <TopBar exporting={exporting} />
       <main className={scoped ? "flex h-dvh flex-col pt-topbar" : "pt-topbar"}>
         {scoped && <ScopeBar />}
         <div className={scoped ? "min-h-0 flex-1 overflow-auto" : undefined}>{children}</div>

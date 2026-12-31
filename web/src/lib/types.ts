@@ -229,6 +229,10 @@ export interface ExportEvent {
 }
 
 export interface ExportSnapshot {
+  jobId: string;
+  status: "" | "running" | "cancelling" | "finalizing" | "cancelled" | "succeeded" | "failed" | "warning";
+  request?: ExportStartInput;
+  problems?: string[];
   running: boolean;
   dest: string;
   total: number;

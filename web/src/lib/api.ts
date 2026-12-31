@@ -257,8 +257,9 @@ export const api = {
   exportSessions: (account: string) =>
     getJSON<ExportSessionList>(`/api/export/sessions?account=${encodeURIComponent(account)}`),
 
-  exportStart: (input: ExportStartInput) =>
-    fetch("/api/export/start", {
+  exportStart: (input: ExportStartInput, expected: string) =>
+    fetch(`/api/export/start?expected=${encodeURIComponent(expected)}`, {
+      signal: AbortSignal.timeout(15000),
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
@@ -270,13 +271,17 @@ export const api = {
       return r.json() as Promise<ExportSnapshot>;
     }),
 
-  exportEvents: (since: number) =>
+  exportEvents: (since: number, jobId: string, signal: AbortSignal) =>
     getJSON<{ events: ExportEvent[]; snapshot: ExportSnapshot }>(
-      `/api/export/events?since=${since}`,
+      `/api/export/events?since=${since}&jobId=${encodeURIComponent(jobId)}`, signal,
     ),
 
-  exportCancel: () =>
-    fetch("/api/export/cancel", { method: "POST" }).then((r) => r.json()),
+  exportCancel: async (jobId: string) => {
+    const r = await fetch(`/api/export/cancel?jobId=${encodeURIComponent(jobId)}`, {
+      method: "POST", signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+  },
 
   exportElevate: () =>
     fetch("/api/export/elevate", { method: "POST" }).then(async (r) => {

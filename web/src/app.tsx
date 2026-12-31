@@ -1,3 +1,4 @@
+import { useExportTask } from "./lib/use-export-task";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { SearchPalette } from "./components/search-palette";
@@ -16,6 +17,8 @@ import { StickersRoute } from "./routes/stickers";
 export function App() {
   const { route, navigate } = useApp();
 
+  const task = useExportTask(route.name === "export");
+
   // 首次打开且没有任何归档时，直接把用户带到导出向导：
   // 空概览页对一个刚开始用的人没有任何价值。只自动跳一次，避免每次刷新都弹走。
   const env = useQuery({ queryKey: ["export-env"], queryFn: api.exportEnv, staleTime: 5_000 });
@@ -28,14 +31,14 @@ export function App() {
   }, [env.data, navigate]);
 
   return (
-    <Shell>
+    <Shell exporting={task.data?.snapshot.running}>
       {route.name === "overview" ? <OverviewRoute /> : null}
       {route.name === "chat" ? <ChatRoute /> : null}
       {route.name === "footprint" ? <FootprintRoute /> : null}
       {route.name === "personas" ? <PersonasRoute /> : null}
       {route.name === "stickers" ? <StickersRoute /> : null}
       {route.name === "settings" ? <SettingsRoute /> : null}
-      {route.name === "export" ? <ExportRoute /> : null}
+      {route.name === "export" ? <ExportRoute task={task} /> : null}
 
       <SearchPalette />
     </Shell>

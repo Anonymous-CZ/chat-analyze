@@ -51,7 +51,7 @@ func (s *Server) handleExportStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
-	if err := s.svc.StartExport(req); err != nil {
+	if err := s.svc.StartExport(req, r.URL.Query().Get("expected")); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -65,12 +65,20 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 			since = n
 		}
 	}
-	events, snap := s.svc.ExportEvents(since)
+	events, snap := s.svc.ExportEvents(since, r.URL.Query().Get("jobId"))
+	// 同一任务的启动参数不变，避免每次轮询重复传输会话清单。
+	if snap.JobID == r.URL.Query().Get("jobId") {
+		snap.Request = nil
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"events": nonNil(events), "snapshot": snap})
 }
 
 func (s *Server) handleExportCancel(w http.ResponseWriter, r *http.Request) {
-	s.svc.CancelExport()
+	if !s.svc.CancelExport(r.URL.Query().Get("jobId")) {
+		writeError(w, http.StatusConflict, "任务已变化或进入收尾，未取消")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
