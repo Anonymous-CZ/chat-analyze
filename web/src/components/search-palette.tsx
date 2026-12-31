@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { categories, searchFilters } from "../lib/session-search";
+import { memberKey } from "../lib/type-stats";
 import { api } from "../lib/api";
 import { formatDateTime, highlight, sourceLabel } from "../lib/format";
 import { filterParams, useApp } from "../lib/state";
@@ -49,13 +51,25 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
   const [kind, setKind] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [order, setOrder] = useState("recent");
+  const [sender, setSender] = useState("");
+  const results = useRef<HTMLDivElement>(null);
+  const restore = useRef<number | null>(null);
   const [active, setActive] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
   const pointerSelection = useRef(false);
   const query = text.trim();
   const invalid = Boolean(from && to && from > to);
-  const ready = searchOpen && !!query && query === debounced && !invalid;
+  const showMembers = session?.type === "group" || session?.source === "mix";
+  const members = useQuery({
+    queryKey: ["search", "members", source, account, session?.id],
+    queryFn: ({ signal }) => api.searchMembers(source, account, session!.id, signal),
+    enabled: searchOpen && showMembers, staleTime: 300_000, retry: false,
+  });
+  const member = members.data?.find(m => memberKey(m) === sender);
+  const sort = !query && order === "rank" ? "recent" : order;
+  const ready = (inline || !!query) && query === debounced && !invalid && (!sender || !!member);
   const meta = useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: Infinity, enabled: searchOpen });
 
   useEffect(() => {
@@ -65,8 +79,8 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
 
   const q = useInfiniteQuery({
     // 离开或继续输入时立刻解除对旧请求的订阅，React Query 会取消 fetch。
-    queryKey: ["search", ready ? query : "", source, account, session?.id, kind, from, to],
-    enabled: ready,
+    queryKey: ["search", "hits", ready ? query : null, source, account, session?.id, kind, from, to, sender, sort],
+    enabled: ready && searchOpen,
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.search(
@@ -75,8 +89,8 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
           session: session?.id,
           q: query,
           kind: kind || undefined,
-          from: from ? new Date(`${from}T00:00:00`).getTime() : undefined,
-          to: to ? new Date(`${to}T23:59:59.999`).getTime() : undefined,
+          ...searchFilters(from, to, member),
+          order: sort,
           cursor: pageParam || undefined,
           limit: 60,
         },
@@ -96,7 +110,15 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
   useEffect(() => {
     pointerSelection.current = false;
     setActive(0);
-  }, [query, source, account, session?.id, kind, from, to]);
+    restore.current = null;
+    if (results.current) results.current.scrollTop = 0;
+  }, [query, source, account, session?.id, kind, from, to, sender, sort]);
+  useLayoutEffect(() => {
+    if (!searchOpen || !results.current || restore.current === null || !hits.length) return;
+    results.current.scrollTop = restore.current;
+    restore.current = null;
+    pointerSelection.current = true;
+  }, [searchOpen, hits]);
   const activeHit = hits[active];
   useEffect(() => {
     if (!searchOpen || !activeHit) return;
@@ -120,6 +142,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
       messages: 0,
       lastAt: message.sentAt,
     });
+    if (inline) restore.current = results.current?.scrollTop ?? 0;
     const { id, source, account, sessionId } = message;
     setAnchor({ id, source, account, sessionId, local: inline });
     setTab("messages");
@@ -171,6 +194,11 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
           Esc
         </button>}
       </div>
+      {inline && <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-line px-3 py-2" aria-label="快捷分类">
+        {categories.map(([key, label]) => <button key={key} type="button" aria-pressed={kind === key}
+          onClick={() => setKind(key)}
+          className="shrink-0 rounded-md px-3 py-1.5 text-small text-secondary hover:bg-panel aria-pressed:bg-accent/15 aria-pressed:text-accent-hover">{label}</button>)}
+      </div>}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2 text-micro text-tertiary">
         <div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
           <span className="truncate">
@@ -189,12 +217,25 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
           onChange={(e) => setKind(e.target.value)}
         >
           <option value="">全部类型</option>
+          {inline && <option value="visual">图片与视频</option>}
           {meta.data?.kinds?.map((k) => (
             <option key={k.kind} value={k.kind}>
-              {k.label}
+              {k.kind === "other" ? "其他（不支持细分）" : k.label}
             </option>
           ))}
         </Select>
+        {showMembers && <Select aria-label="群成员" value={sender} onChange={e => setSender(e.target.value)} className="h-7 max-w-48 px-1 text-small">
+          <option value="">{members.isLoading ? "加载成员…" : "全部成员"}</option>
+          {members.data?.map(m => <option key={memberKey(m)} value={memberKey(m)}>
+            {m.name || m.sender} · {m.sender || m.account}{session?.source === "mix" ? ` · ${m.source}/${m.account}` : ""}
+          </option>)}
+          {sender && !member && <option value={sender}>原成员不可用</option>}
+        </Select>}
+        {showMembers && members.isError && <button className="text-danger" onClick={() => members.refetch()}>成员加载失败，重试</button>}
+        {inline && <Select aria-label="结果排序" value={sort} onChange={e => setOrder(e.target.value)} className="h-7 w-auto px-1 text-small">
+          <option value="recent">最新在前</option><option value="oldest">最早在前</option>
+          <option value="rank" disabled={!query}>相关度</option>
+        </Select>}
         <div className="flex min-w-0 items-center gap-1">
           <Input
             type="date"
@@ -212,14 +253,18 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
             onChange={(e) => setTo(e.target.value)}
           />
         </div>
+        {inline && (from || to || sender || kind || query) && <button className="text-accent-hover" onClick={() => {
+          setText(""); setFrom(""); setTo(""); setKind(""); setSender(""); setOrder("recent");
+        }}>清空筛选</button>}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {invalid || !query || (!hits.length && !q.isError) ? (
+      <div ref={results} aria-label="搜索结果" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {invalid || !ready || (!hits.length && !q.isError) ? (
           <div className="px-4 py-8 text-center text-small text-tertiary" role="status">
             {invalid
               ? "开始日期不能晚于结束日期"
-              : !query
-                ? (inline ? "输入关键词，搜索当前会话" : "输入关键词，搜索范围内的所有会话")
+              : sender && !member ? "请重新选择成员"
+              : !query && !inline
+                ? "输入关键词，搜索范围内的所有会话"
                 : q.isSuccess
                   ? "没有命中，试试其他关键词或筛选条件"
                   : "正在检索…"}
@@ -249,6 +294,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
                   >
                     {i === active ? <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
                     <span className="flex w-full items-center gap-2 text-micro text-tertiary">
+                      {inline && <span className="shrink-0 rounded bg-elevated px-1 text-secondary">{meta.data?.kinds.find(k => k.kind === m.kind)?.label ?? "未知类型"}</span>}
                       <span className="shrink-0 text-accent-hover">{sourceLabel(m.source)}</span>
                       <span className="max-w-[30%] truncate" title={m.account}>
                         {m.account}
@@ -293,7 +339,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
         <span>Enter 定位原文</span>
         {!inline && <span>Esc 关闭</span>}
         <span className="ml-auto" aria-live="polite">
-          {hits.length ? `已加载 ${hits.length} 条` : ""}
+          {inline && q.data ? `共 ${q.data.pages[0].total} 条 · ` : ""}{hits.length ? `已加载 ${hits.length} 条` : ""}
         </span>
       </div>
     </div>

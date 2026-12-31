@@ -162,3 +162,57 @@ func TestSearchSyncRollbackRetryAndUpgrade(t *testing.T) {
 		t.Fatalf("repeat: %+v %v", st, err)
 	}
 }
+
+func TestSessionBrowseMembersAndRank(t *testing.T) {
+	root := t.TempDir()
+	at := time.UnixMilli(1712345678901)
+	for _, account := range []string{"a", "b"} {
+		var msgs []model.Message
+		for j, k := range []model.Kind{model.KindImage, model.KindVideo, model.KindText, model.KindFile, model.KindLink, model.KindMusic, model.KindMiniProgram, model.KindChannel} {
+			msgs = append(msgs, model.Message{ID: fmt.Sprint(j), SessionID: "s", SenderID: fmt.Sprint(j % 2), SenderName: "同名", SentAt: at, Kind: k, Text: "项目计划"})
+		}
+		writeTestArchive(t, filepath.Join(root, "wechat", account), "wechat", account, []model.Session{{ID: "s", Name: "群", Type: model.SessionGroup}}, msgs)
+	}
+	x, err := Open(filepath.Join(root, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer x.Close()
+	if _, err = x.Sync(root); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	members, err := x.SearchMembers(ctx, Filter{}, "群")
+	if err != nil || len(members) != 4 {
+		t.Fatal(members, err)
+	}
+	o := SearchOptions{SessionID: "群", Kind: "visual", Member: &members[0], From: at.UnixMilli(), To: at.UnixMilli()}
+	hits, _, err := x.SearchPage(ctx, o)
+	if err != nil || len(hits) != 1 || hits[0].Total != 1 || hits[0].Message.Account != members[0].Account {
+		t.Fatal(hits, err)
+	}
+	for _, order := range []string{"oldest", "rank", "recent"} {
+		o = SearchOptions{SessionID: "群", Order: order, Limit: 3, Query: "项目"}
+		seen := map[string]bool{}
+		for {
+			hits, next, err := x.SearchPage(ctx, o)
+			if err != nil || len(hits) == 0 || o.Cursor == "" && hits[0].Total != 16 {
+				t.Fatal(order, hits, err)
+			}
+			for _, h := range hits {
+				k := h.Message.Account + h.Message.ID
+				if seen[k] {
+					t.Fatal(k)
+				}
+				seen[k] = true
+			}
+			if next == "" {
+				break
+			}
+			o.Cursor = next
+		}
+		if len(seen) != 16 {
+			t.Fatal(order, len(seen))
+		}
+	}
+}

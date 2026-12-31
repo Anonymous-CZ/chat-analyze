@@ -47,6 +47,7 @@ export function MessageStream() {
       : [];
   const bottomRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState(false);
 
   // 跳转时先按来源、账号和会话 ID 定位，随后以服务端返回的会话替换占位信息。
   useEffect(() => {
@@ -57,10 +58,15 @@ export function MessageStream() {
   }, [anchor, current, q.data?.session, setCurrent, setAnchor]);
 
   useEffect(() => {
-    if (!q.isSuccess) return;
-    if (anchorId) targetRef.current?.scrollIntoView({ block: "center" });
+    if (!q.isSuccess || tab !== "messages") return;
+    if (anchorId) {
+      targetRef.current?.scrollIntoView({ block: "center" });
+      setFlash(true);
+      const timer = window.setTimeout(() => setFlash(false), 2800);
+      return () => window.clearTimeout(timer);
+    }
     else bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [q.isSuccess, current?.source, current?.account, current?.id, anchor]);
+  }, [q.isSuccess, tab, current?.source, current?.account, current?.id, anchor]);
 
   if (!current) {
     return (
@@ -171,6 +177,7 @@ export function MessageStream() {
                   {g.items.map((m, i) => (
                     <Bubble
                       key={JSON.stringify([m.source, m.account, m.id])}
+                      flash={flash}
                       targetRef={anchorId && m.id === anchorId ? targetRef : undefined}
                       msg={m}
                       prev={g.items[i - 1]}
@@ -218,11 +225,13 @@ function Bubble({
   msg,
   prev,
   showSource,
+  flash,
   targetRef,
 }: {
   msg: Message;
   prev?: Message;
   showSource: boolean;
+  flash: boolean;
   targetRef?: Ref<HTMLDivElement>;
 }) {
   const self = Boolean(msg.isSelf);
@@ -260,7 +269,7 @@ function Bubble({
         className={cn(
           "max-w-[min(68ch,72%)] rounded-lg px-3.5 py-2 text-body",
           self ? "bg-selfbubble text-primary" : "bg-elevated text-primary",
-          targetRef && "ring-2 ring-accent ring-offset-2 ring-offset-base",
+          targetRef && flash && "ring-2 ring-accent ring-offset-2 ring-offset-base",
         )}
       >
         {msg.quote?.text ? (

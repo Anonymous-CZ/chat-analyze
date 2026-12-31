@@ -271,6 +271,8 @@ func reverse(list []model.Message) {
 
 // Hit 是一条检索命中。
 type Hit struct {
+	score       float64
+	Total       int           `json:"-"`
 	Message     model.Message `json:"message"`
 	SessionName string        `json:"sessionName"`
 	Source      string        `json:"source"`
@@ -295,10 +297,11 @@ func (x *Index) scanHits(ctx context.Context, query string, args ...any) ([]Hit,
 		var kind string
 		var isSelf int
 		var sentAt int64
+		var h Hit
 		var attachJSON, extraJSON, quoteSender, quoteText, sessionName string
 		if err := rows.Scan(&m.Source, &m.Account, &m.ID, &m.SessionID, &m.Seq, &sentAt,
 			&m.SenderID, &m.SenderName, &isSelf, &kind, &m.Text, &m.VoiceText,
-			&quoteSender, &quoteText, &attachJSON, &extraJSON, &sessionName); err != nil {
+			&quoteSender, &quoteText, &attachJSON, &extraJSON, &sessionName, &h.score, &h.Total); err != nil {
 			return nil, err
 		}
 		m.IsSelf = isSelf == 1
@@ -310,7 +313,8 @@ func (x *Index) scanHits(ctx context.Context, query string, args ...any) ([]Hit,
 		if quoteSender != "" || quoteText != "" {
 			m.Quote = &model.Quote{Sender: quoteSender, Text: cleanQuoteText(quoteText)}
 		}
-		out = append(out, Hit{Message: m, SessionName: sessionName, Source: m.Source})
+		h.Message, h.SessionName, h.Source = m, sessionName, m.Source
+		out = append(out, h)
 	}
 	return out, rows.Err()
 }

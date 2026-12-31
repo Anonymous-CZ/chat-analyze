@@ -114,7 +114,19 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	o := index.SearchOptions{
 		Filter: filterOf(r), Query: strings.TrimSpace(q.Get("q")), SessionID: q.Get("session"),
-		Kind: q.Get("kind"), Cursor: q.Get("cursor"), Limit: queryInt(r, "limit", 100),
+		Order: q.Get("order"), Kind: q.Get("kind"), Cursor: q.Get("cursor"), Limit: queryInt(r, "limit", 100),
+	}
+	if q.Get("members") == "1" {
+		users, err := s.svc.Index().SearchMembers(r.Context(), o.Filter, o.SessionID)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, users)
+		return
+	}
+	if q.Has("senderSource") {
+		o.Member = &index.MemberIdentity{Source: q.Get("senderSource"), Account: q.Get("senderAccount"), Sender: q.Get("sender"), Self: q.Get("self") == "1"}
 	}
 	for key, dest := range map[string]*int64{"from": &o.From, "to": &o.To} {
 		if q.Has(key) {
@@ -134,7 +146,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hits": nonNil(hits), "count": len(hits), "nextCursor": next})
+	total := 0
+	if len(hits) > 0 {
+		total = hits[0].Total
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"total": total, "hits": nonNil(hits), "count": len(hits), "nextCursor": next})
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {

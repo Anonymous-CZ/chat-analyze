@@ -108,6 +108,8 @@ export const api = {
     aroundId?: string;
   }, signal?: AbortSignal) => getJSON<{ messages: Message[]; count: number; session?: Session }>(`/api/messages?${qs(params)}`, signal),
 
+  searchMembers: (source: string, account: string, session: string, signal: AbortSignal) =>
+    getJSON<import("./type-stats").Identity[]>(`/api/search?${qs({ source, account, session, members: 1 })}`, signal),
   search: (params: {
     q: string;
     source?: string;
@@ -118,7 +120,7 @@ export const api = {
     from?: number;
     to?: number;
     kind?: string;
-  }, signal?: AbortSignal) => getJSON<{ hits: Hit[]; count: number; nextCursor?: string }>(`/api/search?${qs(params)}`, signal),
+  }, signal?: AbortSignal) => getJSON<{ hits: Hit[]; count: number; total: number; nextCursor?: string }>(`/api/search?${qs(params)}`, signal),
 
   overview: (params: { source?: string; account?: string } = {}) =>
     getJSON<Overview>(`/api/overview?${qs(params)}`),
