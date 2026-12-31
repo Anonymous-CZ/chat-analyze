@@ -125,6 +125,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 | `clsx` / `tailwind-merge` | 2.x | MIT |
 | `class-variance-authority` | 0.7.x | Apache-2.0 |
 | `lucide-react` | 0.469.x | ISC |
+| `@floating-ui/react` 及其 `react-dom`、`dom`、`core`、`utils` 子包 | 0.27.16（子包见锁文件） | [MIT](licenses/Floating-UI.txt) |
+| `tabbable` | 6.5.3 | [MIT](licenses/tabbable.txt) |
 | `vite` | 5.x | MIT |
 | `typescript` | 5.6.x | Apache-2.0 |
 | `tailwindcss` / `autoprefixer` / `postcss` | 3.4.x / 10.x / 8.x | MIT |

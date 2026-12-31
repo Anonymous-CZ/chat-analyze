@@ -18,7 +18,7 @@ import { api } from "../lib/api";
 import { useApp, type RouteName } from "../lib/state";
 import { useTheme, type ThemePref } from "../lib/theme";
 import { cn } from "../lib/utils";
-import { Button } from "./ui";
+import { Select, Button } from "./ui";
 
 const NAV: Array<{ name: RouteName; label: string; icon: ReactNode; title?: string }> = [
   { name: "overview", label: "概览", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
@@ -107,16 +107,16 @@ function ScopeBar() {
         ))}
       </div>
 
-      <select
+      <Select
         value={account ? JSON.stringify([source, account]) : ""}
-        onChange={(e) => {
-          if (!e.target.value) return setAccount("");
-          const [platform, id] = JSON.parse(e.target.value);
+        onValueChange={nextValue => {
+          if (!nextValue) return setAccount("");
+          const [platform, id] = JSON.parse(nextValue);
           setSource(platform);
           setAccount(id);
         }}
         aria-label="选择账号"
-        className="h-7 max-w-[180px] cursor-pointer truncate rounded-md border border-line-strong bg-inset px-2 text-small text-secondary transition-colors hover:text-primary focus:border-accent focus:outline-none"
+        className="w-auto h-7 max-w-[180px] text-small text-secondary"
       >
         <option value="">全部账号</option>
         {accountList
@@ -126,7 +126,7 @@ function ScopeBar() {
               {a.source === "wechat" ? "微信" : a.source === "dingtalk" ? "钉钉" : a.source} · {a.account}
             </option>
           ))}
-      </select>
+      </Select>
 
       {source && (
         <button type="button" className="text-micro text-accent-hover" onClick={clearScope}>

@@ -55,8 +55,8 @@ export function LanguageView({ data }: { data: Topics }) {
               <label className="flex items-center gap-2">
                 <span className={"size-3 shrink-0 rounded-full " + tones[i]} />
                 <Select aria-label={i ? "对比成员" : "分析成员"} className="min-w-0" value={memberKey(p)}
-                  onChange={(e) => {
-                    const key = e.target.value;
+                  onValueChange={nextValue => {
+                    const key = nextValue;
                     if (i) setSecond(key);
                     else {
                       if (key === b?.key) setSecond(a.key);

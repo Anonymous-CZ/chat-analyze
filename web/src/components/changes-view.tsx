@@ -58,7 +58,7 @@ export function ChangesView({ accounts, year, month, timezone }: Period & { acco
         <Input className="w-full sm:w-60" aria-label="搜索联系人" placeholder="搜索姓名、账号或 ID" value={search}
           onChange={e => { setSearch(e.target.value); setPerson(""); reset(); }} />
         <Select aria-label="选择联系人" className="w-full max-w-full sm:w-64" value={person}
-          onChange={e => { setPerson(e.target.value); reset(); }}>
+          onValueChange={nextValue => { setPerson(nextValue); reset(); }}>
           <option value="">全部联系人</option>
           {matching.map(r => <option key={r.uid} value={r.uid}>{r.name} · {label(r)}</option>)}
         </Select>

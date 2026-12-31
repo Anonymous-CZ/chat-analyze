@@ -38,7 +38,7 @@ export function TypesView({ data }: { data: TypeStats }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-subhead">消息类型分布</h3>
           <Select aria-label="类型统计成员" className="min-w-0 max-w-full sm:w-80"
-            value={member ? key : ""} onChange={(e) => setKey(e.target.value)}>
+            value={member ? key : ""} onValueChange={nextValue => setKey(nextValue)}>
             <option value="">全部成员 · {fmt.format(data.all.messages)} 条</option>
             {data.members.map((m) => (
               <option key={memberKey(m)} value={memberKey(m)}>

@@ -139,7 +139,7 @@ export function PersonaChat({ card, back }: { card: Card; back: () => void }) {
     <Panel className="grid min-w-0 grid-cols-1 gap-3 p-4">
       <div className="flex flex-wrap items-center gap-3">
         <Select aria-label="对话模型" className="min-w-0 max-w-full sm:w-72" disabled={busy} value={model}
-          onChange={e => { choose(e.target.value); reset(); }}>
+          onValueChange={nextValue => { choose(nextValue); reset(); }}>
           <option value="">选择模型</option>
           {choices.map(m => <option value={m.id} key={m.id}>{localModel(m) ? "本机" : "外部"} · {m.name} · {m.model}</option>)}
         </Select>

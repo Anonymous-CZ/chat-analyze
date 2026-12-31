@@ -76,7 +76,7 @@ export function DayJump({ selection, params, close }: {
         {q.isFetching ? "正在定位…" : q.isError ? (
           <button className="text-danger" onClick={() => q.refetch()}>无法读取当日消息，重试</button>
         ) : multiple ? (
-          <Select aria-label="当日会话" className="w-full min-w-0" value={choice} onChange={e => choose(e.target.value)}>
+          <Select aria-label="当日会话" className="w-full min-w-0" value={choice} onValueChange={nextValue => choose(nextValue)}>
             <option value="">选择当日会话（{targets.length}）</option>
             {targets.map(({ session: s, messages, id }) => (
               <option key={key(s)} value={key(s)} disabled={!id}>

@@ -72,12 +72,12 @@ export function FootprintRoute() {
               <ChevronLeft size={16} />
             </Button>
             <Select aria-label="足迹年份" className="w-auto" value={year}
-              onChange={(e) => setPeriod({ year: Number(e.target.value), month })}>
+              onValueChange={nextValue => setPeriod({ year: Number(nextValue), month })}>
               {Array.from({ length: lastYear - firstYear + 1 }, (_, i) =>
                 <option value={lastYear - i} key={i}>{lastYear - i} 年</option>)}
             </Select>
             {!!month && <Select aria-label="足迹月份" className="w-auto" value={month}
-              onChange={(e) => setPeriod({ year, month: Number(e.target.value) })}>
+              onValueChange={nextValue => setPeriod({ year, month: Number(nextValue) })}>
               {Array.from({ length: 12 }, (_, i) => <option value={i + 1} key={i}>{i + 1} 月</option>)}
             </Select>}
             <Button size="sm" className="px-2" aria-label={month ? "下个月" : "下一年"}

@@ -114,7 +114,7 @@ export function MediaCachePanel() {
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
           <span className="text-small text-secondary">账号</span>
-          <Select value={pick} onChange={(e) => setPick(e.target.value)} disabled={running}>
+          <Select aria-label="媒体缓存账号" value={pick} onValueChange={nextValue => setPick(nextValue)} disabled={running}>
             {list.length === 0 ? <option value="">还没有归档账号</option> : null}
             {list.map((a) => (
               <option key={`${a.source}:${a.account}`} value={`${a.source}:${a.account}`}>

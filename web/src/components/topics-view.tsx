@@ -57,7 +57,7 @@ export function TopicsView({ data, scope, read }: Props) {
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,210px),1fr))] gap-3 text-small"
           onChange={() => setPage(0)}>
           <label className="grid min-w-0 gap-1.5">成员
-            <Select aria-label="话题成员" className="min-w-0" value={member ? key : ""} onChange={(e) => select(e.target.value)}>
+            <Select aria-label="话题成员" className="min-w-0" value={member ? key : ""} onValueChange={nextValue => select(nextValue)}>
               <option value="">全部成员</option>
               {members.map((m) => (
                 <option key={memberKey(m)} value={memberKey(m)}>
@@ -67,7 +67,7 @@ export function TopicsView({ data, scope, read }: Props) {
             </Select>
           </label>
           <label className="grid min-w-0 gap-1.5">词性提示
-            <Select aria-label="词性筛选" value={pos} onChange={(e) => setPos(e.target.value)}>
+            <Select aria-label="词性筛选" value={pos} onValueChange={nextValue => setPos(nextValue)}>
               <option value="">全部词性</option>
               {tags.map((tag) => <option key={tag}>{tag}</option>)}
             </Select>

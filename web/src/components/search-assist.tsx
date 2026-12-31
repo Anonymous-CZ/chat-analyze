@@ -102,14 +102,14 @@ export function SearchAssist({ session, visible, back, members, jump, snippet }:
           className="w-full resize-y rounded-lg border border-line bg-panel p-3 focus:border-accent" />
         <div className="flex flex-wrap gap-2">
           <Select aria-label="搜索模型" className="min-w-0 max-w-full flex-1 basis-52" value={model?.id ?? ""} disabled={busy}
-            onChange={e => { reset(); choose(e.target.value); }}>
+            onValueChange={nextValue => { reset(); choose(nextValue); }}>
             <option value="">选择支持工具调用的模型</option>
             {choices.map(m => <option value={m.id} key={m.id} disabled={m.supportsTools === "no"}>
               {localModel(m) ? "本机" : "外部"} · {m.name} · {m.model}{m.supportsTools === "no" && "（不支持工具）"}
             </option>)}
           </Select>
           {!!members.length && <Select aria-label="限定搜索成员" className="min-w-0 max-w-full flex-1 basis-52" value={sender}
-            disabled={busy} onChange={e => { reset(); setSender(e.target.value); }}>
+            disabled={busy} onValueChange={nextValue => { reset(); setSender(nextValue); }}>
             <option value="">成员不限 · 可在问题中指定</option>
             {members.map(m => <option key={memberKey(m)} value={memberKey(m)}>
               {m.name || m.sender} · {m.source}/{m.account} · {m.sender || "我"}

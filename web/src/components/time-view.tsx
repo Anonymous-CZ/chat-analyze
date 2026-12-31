@@ -38,7 +38,7 @@ export function TimeView({ data, timezone }: { data: TimeStats; timezone: string
             <p className="mt-1 text-small text-secondary tnum">{data.start} 至 {data.end} · {timezone}</p>
           </div>
           <Select aria-label="时间统计成员" className="min-w-0 max-w-full sm:w-80"
-            value={member ? key : ""} onChange={(e) => setKey(e.target.value)}>
+            value={member ? key : ""} onValueChange={nextValue => setKey(nextValue)}>
             <option value="">全部成员 · {format(data.all.messages)} 条</option>
             {data.members.map((m) => (
               <option key={memberKey(m)} value={memberKey(m)}>

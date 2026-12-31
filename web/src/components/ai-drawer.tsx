@@ -7,7 +7,7 @@ import { renderMarkdown } from "../lib/markdown";
 import { analyzeStream, type StreamEvent } from "../lib/sse";
 import { cn } from "../lib/utils";
 import type { ModelView } from "../lib/types";
-import { Button, Input } from "./ui";
+import { Select, Button, Input } from "./ui";
 
 type Mode = "context" | "agent";
 
@@ -184,11 +184,11 @@ export function AiPanel({ params }: { params: AnalysisParams }) {
           ) : (
             <span className="text-small font-semibold text-primary">深度检索</span>
           )}
-          <select
+          <Select
             aria-label="分析模型"
             value={activeModel?.id ?? ""}
-            onChange={(e) => setModelId(e.target.value)}
-            className="h-7 min-w-0 flex-1 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+            onValueChange={nextValue => setModelId(nextValue)}
+            className="w-auto h-7 min-w-0 flex-1 text-small text-secondary"
           >
             {list.length === 0 ? <option value="">未配置模型</option> : null}
             {list.map((m) => (
@@ -196,7 +196,7 @@ export function AiPanel({ params }: { params: AnalysisParams }) {
                 {m.name}（{m.model}）
               </option>
             ))}
-          </select>
+          </Select>
         </fieldset>
 
         <Input
@@ -212,18 +212,18 @@ export function AiPanel({ params }: { params: AnalysisParams }) {
           <div className="space-y-2 rounded-md border border-line bg-inset p-2.5">
             <div className="flex items-center gap-1.5">
               <span className="w-7 shrink-0 text-micro text-tertiary">规模</span>
-              <select
+              <Select
                 aria-label="分析规模"
                 value={depth}
-                onChange={(e) => setDepth(Number(e.target.value))}
-                className="h-7 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-micro text-secondary focus:border-accent focus:outline-none"
+                onValueChange={nextValue => setDepth(Number(nextValue))}
+                className="w-auto h-7 text-micro text-secondary"
               >
                 {DEPTHS.map((d) => (
                   <option key={d.chars} value={d.chars}>
                     {d.label} · {d.hint}
                   </option>
                 ))}
-              </select>
+              </Select>
               <span className="ml-1 text-micro text-tertiary">处理</span>
               <Chip active={compress} onClick={() => setCompress(true)} label="压缩" />
               <Chip active={!compress} onClick={() => setCompress(false)} label="原文" />

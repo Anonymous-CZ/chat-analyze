@@ -12,7 +12,7 @@ import { api } from "../lib/api";
 import { useApp } from "../lib/state";
 import { cn } from "../lib/utils";
 import type { ModelView, StickerItem, StickerJob } from "../lib/types";
-import { Badge, Button, EmptyState, Input, Panel, Spinner } from "../components/ui";
+import { Select, Badge, Button, EmptyState, Input, Panel, Spinner } from "../components/ui";
 
 const FILTERS = [
   { key: "all", label: "全部" },
@@ -365,10 +365,10 @@ export function StickersRoute() {
           </p>
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <select
+          <Select aria-label="模型供应商"
             value={activeProvider}
-            onChange={(e) => {
-              const first = modelList.find((m) => (m.name || m.model) === e.target.value);
+            onValueChange={nextValue => {
+              const first = modelList.find((m) => (m.name || m.model) === nextValue);
               if (first) {
                 // 先清空，避免上一个供应商的模型名留在下拉里。
                 setRunModel("");
@@ -376,7 +376,7 @@ export function StickersRoute() {
               }
             }}
             title="供应商（模型服务）"
-            className="h-8 max-w-[150px] shrink-0 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+            className="w-auto h-8 max-w-[150px] shrink-0 text-small text-secondary"
           >
             {providerNames.length === 0 ? <option value="">未配置模型</option> : null}
             {providerNames.map((name) => (
@@ -384,12 +384,12 @@ export function StickersRoute() {
                 {name}
               </option>
             ))}
-          </select>
-          <select
+          </Select>
+          <Select aria-label="表情打标模型"
             value={runModel || activeModel?.model || ""}
-            onChange={(e) => setRunModel(e.target.value)}
+            onValueChange={nextValue => setRunModel(nextValue)}
             title="该供应商可用的模型（来自 GET /models）"
-            className="h-8 max-w-[200px] shrink-0 cursor-pointer rounded-md border border-line-strong bg-inset px-2 text-small text-secondary focus:border-accent focus:outline-none"
+            className="w-auto h-8 max-w-[200px] shrink-0 text-small text-secondary"
           >
             {(modelChoices.length > 0 ? modelChoices : activeModel ? [activeModel.model] : []).map(
               (name) => (
@@ -398,7 +398,7 @@ export function StickersRoute() {
                 </option>
               ),
             )}
-          </select>
+          </Select>
           <button
             type="button"
             onClick={() => activeModel && void loadProviderModels(activeModel, true)}
@@ -591,30 +591,30 @@ export function StickersRoute() {
             {f.label}
           </button>
         ))}
-        <select
+        <Select aria-label="引用次数"
           value={hitsKey}
-          onChange={(e) => setHitsKey(e.target.value)}
+          onValueChange={nextValue => setHitsKey(nextValue)}
           title="按被引用次数筛选：混进来的照片通常只出现一次"
-          className="ml-1 h-7 cursor-pointer rounded-md border border-line-strong bg-inset px-1.5 text-small text-secondary focus:border-accent focus:outline-none"
+          className="w-auto ml-1 h-7 text-small text-secondary"
         >
           {HITS_FILTERS.map((f) => (
             <option key={f.key} value={f.key}>
               {f.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select aria-label="表情来源"
           value={sourceKey}
-          onChange={(e) => setSourceKey(e.target.value)}
+          onValueChange={nextValue => setSourceKey(nextValue)}
           title="按表情来源筛选"
-          className="h-7 cursor-pointer rounded-md border border-line-strong bg-inset px-1.5 text-small text-secondary focus:border-accent focus:outline-none"
+          className="w-auto h-7 text-small text-secondary"
         >
           {SOURCES.map((s) => (
             <option key={s.key} value={s.key}>
               {s.label}
             </option>
           ))}
-        </select>
+        </Select>
         <span className="ml-1 text-micro text-tertiary tnum">{items.length} 张</span>
         {hits.min > 0 || hits.max > 0 ? (
           <span className="text-micro text-tertiary">AI 打标只处理这些</span>

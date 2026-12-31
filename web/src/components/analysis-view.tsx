@@ -1,3 +1,4 @@
+import { DatePicker } from "./date-picker";
 import { GroupScope } from "./group-filter";
 import { ArrowLeft, ChartNoAxesCombined, MessagesSquare } from "lucide-react";
 import { useState } from "react";
@@ -70,23 +71,8 @@ export function AnalysisView(props: { scope: "all" } | { scope: "session"; ai: b
           {scope === "all" && <GroupScope />}
           <div className="flex flex-wrap items-center justify-end gap-1 py-3 text-small text-secondary">
             {period === "custom" && (
-              <div className="mr-auto flex flex-wrap items-center gap-2">
-                <input
-                  type="date"
-                  aria-label="开始日期"
-                  className="rounded-md border border-line bg-panel p-1"
-                  value={start}
-                  onChange={(e) => setStart(e.target.value)}
-                />
-                至
-                <input
-                  type="date"
-                  aria-label="结束日期"
-                  className="rounded-md border border-line bg-panel p-1"
-                  value={end}
-                  onChange={(e) => setEnd(e.target.value)}
-                />
-              </div>
+              <DatePicker label="自定义日期范围" required className="mr-auto" start={start} end={end}
+                onApply={(first, last) => { setStart(first); setEnd(last); }} />
             )}
             {periods.map(([key, title]) => (
               <button

@@ -89,7 +89,7 @@ function Members({ cards, room, saved, cancel }: { cards: Card[]; room?: Room; s
           {index >= 0 && index + 1 + ". "}{label(c)}
         </label>
         {index >= 0 && <Select className="min-w-0" aria-label={c.name + "的模型"} value={members[index].model}
-          onChange={e => set(members.map(m => m.id === c.id ? { ...m, model:e.target.value } : m))}>
+          onValueChange={nextValue => set(members.map(m => m.id === c.id ? { ...m, model:nextValue } : m))}>
           <option value="">选择模型</option>
           {choices.map(m => <option key={m.id} value={m.id}>{localModel(m) ? "本机" : "外部"} · {m.name} · {m.model}</option>)}
         </Select>}
@@ -265,7 +265,7 @@ function Table({ room, cards, update, leave, edit }: {
             className="w-full rounded-md border border-line bg-inset p-3 focus:border-accent" disabled={busy}
             value={question} onChange={e => setQuestion(e.target.value)} />
           <div className="flex flex-wrap items-center gap-2">
-            <Select className="min-w-0 sm:w-72" aria-label="指定发言者" value={target} disabled={busy} onChange={e => setTarget(e.target.value)}>
+            <Select className="min-w-0 sm:w-72" aria-label="指定发言者" value={target} disabled={busy} onValueChange={nextValue => setTarget(nextValue)}>
               <option value="">@全桌 · 按序发言</option>
               {room.members.map(m => <option key={m.id} value={m.id}>@{label(find(m.id))}</option>)}
             </Select>

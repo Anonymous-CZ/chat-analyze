@@ -143,7 +143,7 @@ function Details({ rows }: { rows: Month[] }) {
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-small text-secondary">
           <span>相邻消息间隔超过 30 分钟另起一段，超过 24 小时另计一次重新开口。</span>
           <label className="flex items-center gap-2">连续发送间隔
-            <Select className="w-auto" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+            <Select aria-label="连续发送间隔" className="w-auto" value={minutes} onValueChange={nextValue => setMinutes(Number(nextValue))}>
               {thresholds.map((n) => <option key={n} value={n}>{n} 分钟</option>)}
             </Select>
           </label>

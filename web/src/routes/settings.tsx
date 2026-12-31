@@ -320,7 +320,7 @@ export function SettingsRoute() {
           {!form.id ? (
             <div className="mb-3">
               <Field label="预设" hint="选择常见服务按官方文档预填，之后仍可自由修改">
-                <Select value={presetLabel} onChange={(e) => applyPreset(e.target.value)}>
+                <Select aria-label="服务商预设" value={presetLabel} onValueChange={nextValue => applyPreset(nextValue)}>
                   <option value="">自定义</option>
                   {providerPresets.map((p) => (
                     <option key={p.label} value={p.label}>
@@ -350,14 +350,14 @@ export function SettingsRoute() {
             <Field label="模型名" hint="可直接输入，或点右侧拉取服务商列表">
               <div className="flex min-w-0 gap-2">
                 {!customMode && hasOptions ? (
-                  <Select
+                  <Select aria-label="模型名"
                     value={form.model && modelOptions.includes(form.model) ? form.model : form.model ? "__current__" : ""}
-                    onChange={(e) => {
-                      if (e.target.value === "__custom__") {
+                    onValueChange={nextValue => {
+                      if (nextValue === "__custom__") {
                         setCustomMode(true);
                         return;
                       }
-                      if (e.target.value !== "__current__") setForm({ ...form, model: e.target.value });
+                      if (nextValue !== "__current__") setForm({ ...form, model: nextValue });
                     }}
                   >
                     <option value="">请选择模型…</option>
@@ -373,12 +373,12 @@ export function SettingsRoute() {
                   </Select>
                 ) : (
                   <Input
-                    list="ai-model-options"
                     value={form.model}
                     onChange={(e) => setForm({ ...form, model: e.target.value })}
                     placeholder="deepseek-flash"
                   />
                 )}
+                {customMode && hasOptions && <Button size="sm" variant="ghost" onClick={() => setCustomMode(false)}>返回列表</Button>}
                 <Button
                   variant="secondary"
                   size="md"
@@ -409,9 +409,9 @@ export function SettingsRoute() {
               />
             </Field>
             <Field label="思考强度" hint="仅对支持 reasoning_effort 的服务商生效">
-              <Select
+              <Select aria-label="思考强度"
                 value={form.reasoning}
-                onChange={(e) => setForm({ ...form, reasoning: e.target.value })}
+                onValueChange={nextValue => setForm({ ...form, reasoning: nextValue })}
               >
                 {reasoningOptions.map((o) => (
                   <option key={o.key} value={o.key}>
@@ -439,11 +439,6 @@ export function SettingsRoute() {
             </Field>
           </div>
 
-          <datalist id="ai-model-options">
-            {modelOptions.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
 
           <div className="mt-3 flex justify-end">
             <Button

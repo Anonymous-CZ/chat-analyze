@@ -308,7 +308,7 @@ function DailyTrend({ data, params, kinds }: {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-subhead">每日消息趋势</h3>
         <Select aria-label="趋势消息类型" className="h-8 w-auto text-small" value={kind}
-          onChange={(e) => setKind(e.target.value)}>
+          onValueChange={nextValue => setKind(nextValue)}>
           <option value="">全部类型</option>
           {kinds.map((k) => <option key={k.kind} value={k.kind}>{k.name}</option>)}
         </Select>
@@ -464,8 +464,8 @@ function Heatmap({
             aria-label="热力图年份"
             className="ml-auto h-7 w-auto text-small"
             value={year}
-            onChange={(e) => {
-              setYear(Number(e.target.value));
+            onValueChange={nextValue => {
+              setYear(Number(nextValue));
               setHover(null);
             }}
           >

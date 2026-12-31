@@ -3,7 +3,6 @@ import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
-  SelectHTMLAttributes,
 } from "react";
 import { cn } from "../lib/utils";
 
@@ -54,20 +53,7 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
   );
 }
 
-export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      className={cn(
-        "h-8 w-full cursor-pointer rounded-md border border-line-strong bg-inset px-3 text-body text-primary",
-        "transition-colors duration-150 ease-calm",
-        "hover:border-line-strong focus:border-accent focus:outline-none",
-        "disabled:cursor-not-allowed disabled:opacity-50",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export { Select } from "./picker";
 
 export function Panel({ className, children }: { className?: string; children: ReactNode }) {
   return (

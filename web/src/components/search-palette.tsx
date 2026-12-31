@@ -1,3 +1,4 @@
+import { DatePicker } from "./date-picker";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { SearchAssist } from "./search-assist";
 import { Search, Sparkles } from "lucide-react";
@@ -9,7 +10,7 @@ import { formatDateTime, highlight, sourceLabel } from "../lib/format";
 import { filterParams, useApp } from "../lib/state";
 import type { Hit, Message } from "../lib/types";
 import { cn } from "../lib/utils";
-import { Button, Input, Select, Spinner } from "./ui";
+import { Button, Select, Spinner } from "./ui";
 
 // 从命中词附近截取，避免长消息或仅引用命中时看不到关键词。
 const Snippet = memo(function Snippet({ message: m, query }: { message: Message; query: string }) {
@@ -225,7 +226,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
           className="h-7 w-auto max-w-32 px-1 text-small"
           aria-label="消息类型"
           value={kind}
-          onChange={(e) => setKind(e.target.value)}
+          onValueChange={nextValue => setKind(nextValue)}
         >
           <option value="">全部类型</option>
           {inline && <option value="visual">图片与视频</option>}
@@ -235,7 +236,7 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
             </option>
           ))}
         </Select>
-        {showMembers && <Select aria-label="群成员" value={sender} onChange={e => setSender(e.target.value)} className="h-7 max-w-48 px-1 text-small">
+        {showMembers && <Select aria-label="群成员" value={sender} onValueChange={nextValue => setSender(nextValue)} className="h-7 max-w-48 px-1 text-small">
           <option value="">{members.isLoading ? "加载成员…" : "全部成员"}</option>
           {members.data?.map(m => <option key={memberKey(m)} value={memberKey(m)}>
             {m.name || m.sender} · {m.sender || m.account}{session?.source === "mix" ? ` · ${m.source}/${m.account}` : ""}
@@ -243,27 +244,12 @@ export function SearchPalette({ inline = false }: { inline?: boolean }) {
           {sender && !member && <option value={sender}>原成员不可用</option>}
         </Select>}
         {showMembers && members.isError && <button className="text-danger" onClick={() => members.refetch()}>成员加载失败，重试</button>}
-        {inline && <Select aria-label="结果排序" value={sort} onChange={e => setOrder(e.target.value)} className="h-7 w-auto px-1 text-small">
+        {inline && <Select aria-label="结果排序" value={sort} onValueChange={nextValue => setOrder(nextValue)} className="h-7 w-auto px-1 text-small">
           <option value="recent">最新在前</option><option value="oldest">最早在前</option>
           <option value="rank" disabled={!query}>相关度</option>
         </Select>}
-        <div className="flex min-w-0 items-center gap-1">
-          <Input
-            type="date"
-            className="h-7 min-w-0 max-w-36 px-1 text-small"
-            aria-label="开始日期"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-          />
-          至
-          <Input
-            type="date"
-            className="h-7 min-w-0 max-w-36 px-1 text-small"
-            aria-label="结束日期"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-          />
-        </div>
+        <DatePicker label="日期范围" start={from} end={to} className="h-7 max-w-full"
+          onApply={(start, end) => { setFrom(start); setTo(end); }} />
         {inline && (from || to || sender || kind || query) && <button className="text-accent-hover" onClick={() => {
           setText(""); setFrom(""); setTo(""); setKind(""); setSender(""); setOrder("recent");
         }}>清空筛选</button>}

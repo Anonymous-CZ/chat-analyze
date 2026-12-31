@@ -1,3 +1,4 @@
+import { DatePicker } from "../components/date-picker";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { History, Plus } from "lucide-react";
 import { PersonaChat } from "../components/persona-chat";
@@ -168,9 +169,9 @@ function Editor({ original, finish, cancel }: { original?: Card; finish: (cards:
       {original ? <p className="break-all">{identity(scope)} · {scope.start} 至 {scope.end} · {scope.timezone}　更换账号或时期请新建人物。</p> :
         <div className="grid min-w-0 grid-cols-1 items-end gap-3 md:grid-cols-2 lg:grid-cols-4">
           <label className="grid min-w-0 gap-1">归档账号
-            <Select value={scope.account ? JSON.stringify([scope.source,scope.account]) : ""}
-              onChange={e => {
-                const [source, account] = JSON.parse(e.target.value);
+            <Select aria-label="资料来源账号" value={scope.account ? JSON.stringify([scope.source,scope.account]) : ""}
+              onValueChange={nextValue => {
+                const [source, account] = JSON.parse(nextValue);
                 const a = accounts.data?.accounts.find(v => v.source === source && v.account === account);
                 const date = a && dayKey(a.lastAt);
                 change({ source, account, ...date && mode !== "自定义" && calendarRange(date.slice(0, mode === "按年" ? 4 : 7), today) });
@@ -181,19 +182,22 @@ function Editor({ original, finish, cancel }: { original?: Card; finish: (cards:
             </Select>
           </label>
           <label className="grid gap-1">时期
-            <Select value={mode} onChange={e => {
-              const m = e.target.value;
+            <Select aria-label="时期" value={mode} onValueChange={nextValue => {
+              const m = nextValue;
               setMode(m);
               change(m === "自定义" ? {} : calendarRange((scope.start || today).slice(0, m === "按年" ? 4 : 7), today));
             }}>{["按年","按月","自定义"].map(m => <option key={m}>{m}</option>)}</Select>
           </label>
-          {mode === "自定义" ? <>
-            <label className="grid min-w-0 gap-1">起始日期<Input type="date" value={scope.start} max={today} onChange={e => change({ start: e.target.value })} /></label>
-            <label className="grid min-w-0 gap-1">资料截止日<Input type="date" value={scope.end} max={today} onChange={e => change({ end: e.target.value })} /></label>
-          </> : mode === "按月" ?
-            <label className="grid min-w-0 gap-1">选择月份<Input type="month" max={today.slice(0,7)} value={scope.start.slice(0,7)}
-              onChange={e => change(calendarRange(e.target.value,today))} /></label> :
-            <label className="grid gap-1">选择年份<Select value={scope.start.slice(0,4)} onChange={e => change(calendarRange(e.target.value,today))}>
+          {mode === "自定义" ?
+            <div className="grid min-w-0 gap-1 md:col-span-2">起始日期至资料截止日
+              <DatePicker label="资料日期范围" className="w-full" required start={scope.start} end={scope.end} max={today}
+                onApply={(start, end) => change({ start, end })} />
+            </div> : mode === "按月" ?
+            <div className="grid min-w-0 gap-1">选择月份
+              <DatePicker label="选择月份" monthOnly required className="w-full" max={today} start={scope.start} end={scope.end}
+                onApply={start => change(calendarRange(start.slice(0, 7), today))} />
+            </div> :
+            <label className="grid gap-1">选择年份<Select aria-label="选择年份" value={scope.start.slice(0,4)} onValueChange={nextValue => change(calendarRange(nextValue,today))}>
               {Array.from({length: Number(today.slice(0,4))-1970},(_,i) => <option key={i}>{Number(today.slice(0,4))-i}</option>)}
             </Select></label>}
         </div>}
@@ -232,7 +236,7 @@ function Editor({ original, finish, cancel }: { original?: Card; finish: (cards:
       <h2 className="text-subhead sm:col-span-2">03　可编辑资料 · AI 模拟</h2>
       <label className="grid gap-1">人物名称<Input maxLength={64} value={name} onChange={e => setName(e.target.value)} /></label>
       <label className="grid min-w-0 gap-1">预选模型
-        <Select value={model} onChange={e => setModel(e.target.value)}>
+        <Select aria-label="角色模型" value={model} onValueChange={nextValue => setModel(nextValue)}>
           <option value="">暂不选择</option>
           {model && !models.data?.models.some(m => m.id === model) && <option value={model}>原配置不可用</option>}
           {models.data?.models.map(m => <option value={m.id} key={m.id}>{m.name} · {m.model}</option>)}

@@ -16,7 +16,7 @@ import { buildImportPrompt, IMPORT_FORMAT_HINT } from "../lib/import-prompt";
 import { useApp } from "../lib/state";
 import type { ImportInput, ImportResult, Session } from "../lib/types";
 import { cn } from "../lib/utils";
-import { Badge, Button, Input, Panel, Spinner } from "./ui";
+import { Select, Badge, Button, Input, Panel, Spinner } from "./ui";
 
 type Mode = "all" | "single";
 
@@ -253,12 +253,11 @@ export function ImportPanel() {
           >
             <label className="flex flex-col gap-1.5">
               <span className="text-small text-secondary">归档账号</span>
-              <select
-                className={selectClass}
+              <Select aria-label="导入账号"
                 value={account}
                 disabled={busy}
-                onChange={(e) => {
-                  setAccountKey(e.target.value);
+                onValueChange={nextValue => {
+                  setAccountKey(nextValue);
                   setSessionId("");
                   setResult(null);
                 }}
@@ -268,18 +267,17 @@ export function ImportPanel() {
                     {a.account}（{a.sessions} 个会话）
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
 
             {mode === "single" ? (
               <label className="flex flex-col gap-1.5">
                 <span className="text-small text-secondary">补全哪个会话</span>
-                <select
-                  className={selectClass}
+                <Select aria-label="补全会话"
                   value={sessionId}
                   disabled={busy || sessions.length === 0}
-                  onChange={(e) => {
-                    setSessionId(e.target.value);
+                  onValueChange={nextValue => {
+                    setSessionId(nextValue);
                     setSelfTouched(false);
                     setResult(null);
                   }}
@@ -292,7 +290,7 @@ export function ImportPanel() {
                       {titleOf(s)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             ) : null}
 
@@ -559,8 +557,6 @@ function ModeButton({
   );
 }
 
-const selectClass =
-  "h-8 w-full rounded-md border border-line-strong bg-inset px-2 text-body text-primary focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
 
 function titleOf(s: Session): string {
   return s.remark || s.name || s.id;
