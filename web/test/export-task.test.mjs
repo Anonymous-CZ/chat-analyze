@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeExportFeed, exportLabel, resumable } from "../src/lib/export-task.ts";
+import { mergeExportFeed, exportLabel, resumable, canTune, speedStatus } from "../src/lib/export-task.ts";
 
 const event = id => ({ id, account: "demo:a", text: "解析 " + id, progress: {} });
 test("重连按任务补日志，不重复，保留原始导出参数", () => {
@@ -34,4 +34,30 @@ test("中断与暂停仅在停止运行后允许手动恢复，取消后不能�
   const after = mergeExportFeed(before, { jobId: "a", nextId: 1 }, [event(1)]);
   assert.equal(after.logs.length, 1);
   assert.match(after.logs[0], /解析 1/);
+});
+
+test("切换档位时增量快照更新选择，不冒充正在执行的批次", () => {
+  const request = { speed: "safe", sessions: ["s"], dest: "demo" };
+  const start = { jobId: "x", status: "running", running: true, done: 0, total: 1, nextId: 0,
+    batchActive: true, appliedSpeed: "safe", appliedWorkers: 1, selectedSpeed: "safe" };
+  const prev = mergeExportFeed(undefined, { ...start, request }, []);
+  const next = mergeExportFeed(prev, { ...start, selectedSpeed: "max" }, []);
+  assert.equal(prev.snapshot.request.speed, "safe");
+  assert.deepEqual(next.snapshot.request, { ...request, speed: "max" });
+  assert.equal(speedStatus(next.snapshot).selected, "max");
+  assert.match(speedStatus(next.snapshot).current, /保守.*1 路/);
+  assert.match(speedStatus(next.snapshot).note, /待生效/);
+  assert.equal(speedStatus({ ...next.snapshot, appliedSpeed: "max", appliedWorkers: 6 }).note, "");
+});
+
+test("暂停可调，收尾和取消时锁定，最后一批不误报已切换", () => {
+  const paused = { status: "paused", running: false, selectedSpeed: "balanced", total: 2, done: 1 };
+  assert.ok(canTune(paused));
+  assert.match(speedStatus(paused).note, /继续后/);
+  assert.ok(!canTune({ ...paused, done: 2 }));
+  for (const status of ["cancelling", "cancelled", "finalizing", "succeeded", "blocked"]) {
+    const ended = { ...paused, status };
+    assert.ok(!canTune(ended));
+    assert.match(speedStatus(ended).note, /未生效/);
+  }
 });

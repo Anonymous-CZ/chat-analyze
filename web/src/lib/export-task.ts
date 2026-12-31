@@ -1,4 +1,4 @@
-import type { ExportEvent, ExportSnapshot } from "./types";
+import type { ExportEvent, ExportSnapshot, ExportSpeed } from "./types";
 import { exportLogLine } from "./export-log.ts";
 
 export type ExportFeed = { snapshot: ExportSnapshot; logs: string[] };
@@ -13,9 +13,14 @@ export function mergeExportFeed(prev: ExportFeed | undefined, snapshot: ExportSn
     return line && e.account ? line[0] + " [" + e.account + "] " + line.slice(1) : line;
   }).filter(Boolean);
   if (fresh.length && fresh[0].id > cursor + 1) lines.unshift("…仅显示最近的日志");
+  const request = snapshot.request ?? last?.snapshot.request;
   const old = reset ? [] : last?.logs ?? [];
   return {
-    snapshot: { ...snapshot, request: snapshot.request ?? last?.snapshot.request },
+    snapshot: {
+      ...snapshot,
+      request: request && snapshot.selectedSpeed && request.speed !== snapshot.selectedSpeed
+        ? { ...request, speed: snapshot.selectedSpeed } : request,
+    },
     logs: lines.length ? [...old, ...lines].slice(-400) : old,
   };
 }
@@ -40,4 +45,26 @@ export function exportLabel(s: ExportSnapshot) {
 
 export function resumable(s?: ExportSnapshot) {
   return !!s && !s.running && ["paused", "interrupted", "failed"].includes(s.status);
+}
+
+export const speedNames: Record<ExportSpeed, string> = { safe: "保守", balanced: "均衡", max: "极速" };
+
+export function canTune(s?: ExportSnapshot) {
+  return !!s && s.done < s.total && ["running", "resuming", "pausing", "paused", "interrupted", "failed"].includes(s.status);
+}
+
+export function speedStatus(s: ExportSnapshot) {
+  const selected = s.selectedSpeed ?? s.request?.speed ?? "safe";
+  const current = s.appliedSpeed && s.appliedWorkers
+    ? `${s.batchActive ? "当前生效" : "最近一批"} · ${speedNames[s.appliedSpeed]}（${s.appliedWorkers} 路）`
+    : "尚未处理媒体批次";
+  let note = "";
+  if (!canTune(s)) {
+    if (selected !== s.appliedSpeed) note = "没有后续批次，所选档位未生效";
+  } else if (resumable(s) || s.status === "pausing") {
+    note = "已保存，继续后在下一批使用";
+  } else if (selected !== s.appliedSpeed) {
+    note = "待生效，将在下一批切换";
+  }
+  return { selected, current, note };
 }

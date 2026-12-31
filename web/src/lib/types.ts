@@ -228,7 +228,15 @@ export interface ExportEvent {
   progress: ExportProgress;
 }
 
+export type ExportSpeed = "safe" | "balanced" | "max";
+
 export interface ExportSnapshot {
+  selectedSpeed?: ExportSpeed;
+  speedRevision: number;
+  indexed?: boolean;
+  appliedSpeed?: ExportSpeed;
+  appliedWorkers?: number;
+  batchActive?: boolean;
   jobId: string;
   revision: number;
   savedSessions: number;
@@ -267,7 +275,7 @@ export interface ExportStartInput {
   /** 非空时只导出这些会话（片段快照，一次只能一个账号） */
   sessions?: string[];
   /** 媒体处理档位：safe（1 路）/ balanced（2 路）/ max（最多 6 路） */
-  speed?: "safe" | "balanced" | "max";
+  speed?: ExportSpeed;
   /** 图片先不转码，归档保留 wxgf，查看时按需转码 */
   deferImages?: boolean;
 }

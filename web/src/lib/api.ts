@@ -276,6 +276,12 @@ export const api = {
       `/api/export/events?since=${since}&jobId=${encodeURIComponent(jobId)}`, signal,
     ),
 
+  exportSpeed: async (jobId: string, speedRevision: number, speed: NonNullable<ExportStartInput["speed"]>) => {
+    const query = new URLSearchParams({ jobId, speedRevision: String(speedRevision), speed });
+    const r = await fetch(`/api/export/speed?${query}`, { method: "POST", signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(errMessage(r.status, await r.text()));
+  },
+
   exportControl: async (action: "pause" | "resume" | "cancel", jobId: string, revision: number) => {
     const r = await fetch(`/api/export/${action}?jobId=${encodeURIComponent(jobId)}&revision=${revision}`, {
       method: "POST", signal: AbortSignal.timeout(15000),

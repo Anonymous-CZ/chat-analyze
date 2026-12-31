@@ -45,6 +45,8 @@ type ExportOptions struct {
 	// 并发只覆盖「解密 / 转码 / 拷贝」这类纯 CPU+IO 工作；归档写入仍是单线程，
 	// 因此 messages.jsonl 的顺序与串行导出一致。
 	MediaWorkers int
+	// BeginMediaBatch 在上一批全部写完后读取本批并发，返回的释放函数在所有 worker 退出后调用。
+	BeginMediaBatch func() (workers int, end func(), err error)
 	// DeferImages 为 true 时不在导出阶段调用 ffmpeg 把 wxgf 转成 JPEG，
 	// 归档里保留 .wxgf 原图，查看时由 /media 按需转码并写本机缓存。
 	// 解密（dat → 明文）仍然立即完成：它依赖当前进程内存里的密钥，不能延后。

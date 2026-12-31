@@ -1,5 +1,5 @@
 import type { useExportTask } from "../lib/use-export-task";
-import { exportLabel, resumable } from "../lib/export-task";
+import { canTune, exportLabel, resumable, speedStatus } from "../lib/export-task";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldAlert, Square, Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -98,6 +98,13 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
       deferImages: !!req.deferImages,
     });
   }, [snap, occupied]);
+
+  useEffect(() => {
+    if (snap?.selectedSpeed && restored.current === snap.jobId) {
+      const speed = snap.selectedSpeed;
+      setOpts(v => v.speed === speed ? v : { ...v, speed });
+    }
+  }, [snap?.jobId, snap?.selectedSpeed]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -305,6 +312,15 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
       <ExportSettings
         value={opts}
         running={locked}
+        live={occupied ? snap : undefined}
+        tuning={task.tuning}
+        speedError={task.speedError}
+        onSpeed={canTune(snap) && !task.pending && !task.offline ? speed => {
+          if (speed !== snap?.selectedSpeed) {
+            // 接口错误由应用层保存，切页返回后仍可查看。
+            void task.submit({ setSpeed: speed }).catch(() => {});
+          }
+        } : undefined}
         sessionsMode={scope === "sessions"}
         mergeMode={mergeMode}
         onChange={patchOpts}
@@ -387,6 +403,11 @@ export function ExportRoute({ task }: { task: ReturnType<typeof useExportTask> }
           <div className="mt-2 break-all text-micro text-secondary">
             {snap.request?.accounts.join("、")} · {snap.request?.sessions?.length ? `${snap.request.sessions.length} 个会话` : "整账号"} · {snap.dest}
           </div>
+          {!occupied && snap.selectedSpeed && (
+            <p className="mt-2 text-micro text-secondary">
+              {speedStatus(snap).current} {speedStatus(snap).note}
+            </p>
+          )}
           {occupied && (
             <div className="mt-3 space-y-1 rounded-md bg-inset px-3 py-2 text-micro text-secondary">
               <p className="text-primary">已提交 {snap.done}/{snap.total} 个账号 · 当前账号已保存 {snap.savedSessions} 个会话，当前会话已保存 {snap.savedMessages} 条</p>

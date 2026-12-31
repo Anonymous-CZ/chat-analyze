@@ -1,6 +1,4 @@
-//go:build windows
-
-package wechat
+package source
 
 import (
 	"context"

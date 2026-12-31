@@ -146,15 +146,7 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 	counts := map[string]int{}
 	attachments, nextMediaEvent := 0, 200
 	run := archive.SessionExport{Sessions: sessions, Progress: p, Read: rd.Messages, Process: func(w *archive.Writer, batch []model.Message) error {
-		sink := &lockedSink{w: w}
-		err := runMediaPipeline(ctx, o.MediaWorkers, func(emit func(model.Message) error) error {
-			for _, m := range batch {
-				if err := emit(m); err != nil {
-					return err
-				}
-			}
-			return nil
-		}, func(m *model.Message) { s.attachMedia(sink, svc, rd, m, cache, voices) }, func(m model.Message) error {
+		err := source.ProcessMediaBatch(ctx, o, w, batch, func(sink media.Sink, m *model.Message) { s.attachMedia(sink, svc, rd, m, cache, voices) }, func(m model.Message) error {
 			attachments += len(m.Attachments)
 			if attachments >= nextMediaEvent {
 				nextMediaEvent += 200

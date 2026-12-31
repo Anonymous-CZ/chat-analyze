@@ -3,9 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { mergeExportFeed, type ExportFeed } from "./export-task";
 import { invalidateIndex } from "./index-cache";
-import type { ExportStartInput } from "./types";
+import type { ExportSpeed, ExportStartInput } from "./types";
 
-type Command = ExportStartInput | "pause" | "resume" | "cancel";
+type Command = ExportStartInput | { setSpeed: ExportSpeed } | "pause" | "resume" | "cancel";
 const queryKey = ["export-task"];
 
 // 订阅跟随应用。只有显式操作才发 POST，断线和重新挂载只补读事件。
@@ -32,7 +32,7 @@ export function useExportTask(visible: boolean) {
     if (visible) void qc.invalidateQueries({ queryKey });
   }, [visible, qc]);
   useEffect(() => {
-    const version = snap?.jobId + "/" + snap?.revision;
+    const version = [snap?.jobId, snap?.status, snap?.done, snap?.indexed].join("/");
     if (!snap?.jobId || snap.running || finished.current === version) return;
     finished.current = version;
     void invalidateIndex(qc);
@@ -48,6 +48,7 @@ export function useExportTask(visible: boolean) {
     mutationFn: async (input: Command) => {
       if (!snap || feed.isError) throw new Error("请等待任务状态恢复");
       if (typeof input === "string") await api.exportControl(input, snap.jobId, snap.revision);
+      else if ("setSpeed" in input) await api.exportSpeed(snap.jobId, snap.speedRevision, input.setSpeed);
       else await api.exportStart(input, snap.jobId);
     },
     onSettled: async () => {
@@ -63,5 +64,7 @@ export function useExportTask(visible: boolean) {
       lock.current = false;
     }
   }
-  return { data: feed.data, offline: feed.isError || feed.isPaused, pending: action.isPending, submit };
+  const tuning = typeof action.variables === "object" && "setSpeed" in action.variables;
+  const speedError = tuning ? action.error?.message : undefined;
+  return { speedError, tuning: tuning && action.isPending, data: feed.data, offline: feed.isError || feed.isPaused, pending: action.isPending, submit };
 }

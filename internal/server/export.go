@@ -66,12 +66,26 @@ func (s *Server) handleExportEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	events, snap := s.svc.ExportEvents(since, r.URL.Query().Get("jobId"))
-	// 同一任务的启动参数不变，避免每次轮询重复传输会话清单。
+	// 档位随快照单独返回，避免每次轮询重复传输整份会话清单。
 	if snap.JobID == r.URL.Query().Get("jobId") {
 		snap.Request = nil
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"events": nonNil(events), "snapshot": snap})
+}
+
+func (s *Server) handleExportSpeed(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	version, err := strconv.Atoi(q.Get("speedRevision"))
+	if err != nil || version < 0 {
+		writeError(w, http.StatusBadRequest, "缺少有效的档位版本")
+		return
+	}
+	if err := s.svc.SetExportSpeed(q.Get("jobId"), version, q.Get("speed")); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleExportPause(w http.ResponseWriter, r *http.Request) {

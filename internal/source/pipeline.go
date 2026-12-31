@@ -1,12 +1,11 @@
-//go:build windows
-
-package wechat
+package source
 
 import (
 	"context"
 	"sync"
 
 	"github.com/chenz/chat-analyze/internal/archive"
+	"github.com/chenz/chat-analyze/internal/media"
 	"github.com/chenz/chat-analyze/internal/model"
 )
 
@@ -24,6 +23,35 @@ type messageJob struct {
 type messageResult struct {
 	seq int
 	msg model.Message
+}
+
+// ProcessMediaBatch 只在批次间换档。上一批的 worker、顺序写入和附件写入都已结束。
+func ProcessMediaBatch(ctx context.Context, o model.ExportOptions, w *archive.Writer, batch []model.Message,
+	process func(media.Sink, *model.Message), write func(model.Message) error) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	workers := o.MediaWorkers
+	if o.BeginMediaBatch != nil {
+		n, end, err := o.BeginMediaBatch()
+		if err != nil {
+			return err
+		}
+		defer end()
+		workers = n
+	}
+	sink := &lockedSink{w: w}
+	return runMediaPipeline(ctx, workers, func(emit func(model.Message) error) error {
+		for _, m := range batch {
+			if err := emit(m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, func(m *model.Message) { process(sink, m) }, write)
 }
 
 // runMediaPipeline 在一个会话内并行处理附件，同时保证消息按原始顺序落盘。

@@ -126,21 +126,14 @@ func (s *Source) Export(ctx context.Context, acc model.Account, dst string, o mo
 	svc := media.NewService(o.FFmpegPath, media.ImageKey{})
 	svc.DeferImages = o.DeferImages
 	run := archive.SessionExport{Sessions: sessions, Progress: p, Read: rd.Messages, Process: func(w *archive.Writer, batch []model.Message) error {
-		for _, m := range batch {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			s.attachMedia(w, svc, &m)
-			if err := w.WriteMessage(m); err != nil {
-				return err
-			}
-		}
-		return nil
+		return source.ProcessMediaBatch(ctx, o, w, batch, func(sink media.Sink, m *model.Message) {
+			s.attachMedia(sink, svc, m)
+		}, w.WriteMessage)
 	}}
 	return run.WriteSessions(ctx, target, manifest, archive.MergeOptions{}, o)
 }
 
-func (s *Source) attachMedia(w *archive.Writer, svc *media.Service, m *model.Message) {
+func (s *Source) attachMedia(w media.Sink, svc *media.Service, m *model.Message) {
 	if len(m.Attachments) == 0 {
 		return
 	}

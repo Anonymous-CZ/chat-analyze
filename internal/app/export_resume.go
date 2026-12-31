@@ -72,6 +72,7 @@ func (s *Service) saveLocked() error {
 	snap := s.job.snap
 	snap.Revision++
 	snap.NextID = s.job.nextID
+	snap.BatchActive = false
 	snap.Message = "" // 不记录即时会话标题或日志
 	b, err := json.Marshal(snap)
 	if err == nil {
@@ -98,6 +99,12 @@ func (s *Service) readJob() (ExportSnapshot, error) {
 	}
 	if _, err = hex.DecodeString(snap.JobID); err != nil || len(snap.JobID) != 32 || snap.Request == nil || !filepath.IsAbs(snap.Dest) || len(snap.Request.Accounts) != snap.Total || snap.Total == 0 {
 		return snap, errors.New("任务文件损坏，不能安全恢复")
+	}
+	if snap.Request.Speed == "" {
+		snap.Request.Speed = "safe"
+	}
+	if !validSpeed(snap.Request.Speed) {
+		return snap, errors.New("断点中的资源档位无效")
 	}
 	if err := validateTargets(*snap.Request); err != nil {
 		return snap, err

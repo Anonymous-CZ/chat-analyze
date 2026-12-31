@@ -1,9 +1,10 @@
+import type { ExportSnapshot, ExportSpeed } from "../lib/types";
+import { speedNames, speedStatus } from "../lib/export-task";
 import { RiskNotes } from "./risk-notes";
 import { Input, Panel } from "./ui";
 import { cn } from "../lib/utils";
 
 export type ExportScope = "account" | "sessions";
-export type ExportSpeed = "safe" | "balanced" | "max";
 
 // ExportOptionsState 是导出页里「只影响本次导出」的一组开关。
 export interface ExportOptionsState {
@@ -24,18 +25,28 @@ const SPEEDS: { key: ExportSpeed; label: string; hint: string }[] = [
 export function ExportSettings({
   value,
   running,
+  live,
+  onSpeed,
+  tuning,
+  speedError,
   sessionsMode,
   mergeMode,
   onChange,
 }: {
   value: ExportOptionsState;
+  live?: ExportSnapshot;
+  onSpeed?: (speed: ExportSpeed) => void;
+  tuning: boolean;
+  speedError?: string;
   running: boolean;
   sessionsMode: boolean;
   /** 按会话导出且保存位置就是当前数据根：合并进主归档，而不是写快照 */
   mergeMode: boolean;
   onChange: (patch: Partial<ExportOptionsState>) => void;
 }) {
-  const speedHint = SPEEDS.find((s) => s.key === value.speed)?.hint ?? "";
+  const status = live && speedStatus(live);
+  const speed = status?.selected ?? value.speed;
+  const speedHint = SPEEDS.find((s) => s.key === speed)?.hint ?? "";
   return (
     <Panel className="mt-4 p-5">
       <h2 className="mb-3 text-subhead text-primary">导出设置</h2>
@@ -106,17 +117,26 @@ export function ExportSettings({
         <div>
           <div className="mb-1.5 text-small text-secondary">速度 / 资源档位</div>
           <Segmented
-            value={value.speed}
-            disabled={running}
+            value={speed}
+            disabled={running && !onSpeed}
             options={SPEEDS.map((s) => ({ key: s.key, label: s.label, hint: s.hint }))}
-            onChange={(v) => onChange({ speed: v })}
+            onChange={(v) => onSpeed ? onSpeed(v) : onChange({ speed: v })}
           />
-          <p className="mt-1.5 text-micro text-tertiary">{speedHint}</p>
+          {status ? (
+            <div role="status" className="mt-2 space-y-1 text-micro text-secondary">
+              <p>已选{speedNames[speed]} · {status.current}</p>
+              {tuning ? <p>正在保存档位…</p> : status.note && <p className="text-accent">{status.note}</p>}
+            </div>
+          ) : <p className="mt-1.5 text-micro text-tertiary">{speedHint}</p>}
+          {speedError && <p role="alert" className="mt-2 text-small text-danger">调档未确认，{speedError}。请核对当前档位。</p>}
+          <p className="mt-1.5 text-micro text-tertiary">
+            仅调节媒体处理并发，当前批次结束后切换。数据库读取和归档写入顺序不变，FFmpeg 全局最多 4 路。
+          </p>
         </div>
       </div>
 
       <RiskNotes
-        speed={value.speed}
+        speed={speed}
         deferImages={value.deferImages}
         sessionsMode={sessionsMode}
         mergeMode={mergeMode}

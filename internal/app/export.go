@@ -65,19 +65,25 @@ type ExportEvent struct {
 
 // ExportSnapshot 是任务整体状态。
 type ExportSnapshot struct {
-	Revision      int             `json:"revision"`
-	Completed     map[string]bool `json:"completed,omitempty"`
-	SavedSessions int             `json:"savedSessions"`
-	SavedMessages int             `json:"savedMessages"`
-	Indexed       bool            `json:"indexed,omitempty"`
-	StickersDone  bool            `json:"stickersDone,omitempty"`
-	Warnings      []string        `json:"warnings,omitempty"`
-	JobID         string          `json:"jobId"`
-	Status        string          `json:"status"`
-	Request       *ExportRequest  `json:"request,omitempty"`
-	Problems      []string        `json:"problems,omitempty"`
-	Running       bool            `json:"running"`
-	Dest          string          `json:"dest"`
+	// SelectedSpeed 也随增量轮询返回，Request 仅首次发送。AppliedSpeed 是最近一批采用的档位。
+	SelectedSpeed  string          `json:"selectedSpeed,omitempty"`
+	SpeedRevision  int             `json:"speedRevision"`
+	AppliedSpeed   string          `json:"appliedSpeed,omitempty"`
+	AppliedWorkers int             `json:"appliedWorkers,omitempty"`
+	BatchActive    bool            `json:"batchActive,omitempty"`
+	Revision       int             `json:"revision"`
+	Completed      map[string]bool `json:"completed,omitempty"`
+	SavedSessions  int             `json:"savedSessions"`
+	SavedMessages  int             `json:"savedMessages"`
+	Indexed        bool            `json:"indexed,omitempty"`
+	StickersDone   bool            `json:"stickersDone,omitempty"`
+	Warnings       []string        `json:"warnings,omitempty"`
+	JobID          string          `json:"jobId"`
+	Status         string          `json:"status"`
+	Request        *ExportRequest  `json:"request,omitempty"`
+	Problems       []string        `json:"problems,omitempty"`
+	Running        bool            `json:"running"`
+	Dest           string          `json:"dest"`
 	// Total/Done/Failed 是账号维度的计数。
 	Total   int    `json:"total"`
 	Done    int    `json:"done"`
@@ -156,6 +162,12 @@ func (s *Service) StartExport(req ExportRequest, expected string) error {
 func (s *Service) startExport(req ExportRequest, expected string, sources []source.Source) error {
 	if len(req.Accounts) == 0 {
 		return errors.New("没有选择任何账号")
+	}
+	if req.Speed == "" {
+		req.Speed = "safe"
+	}
+	if !validSpeed(req.Speed) {
+		return errors.New("未知的资源档位")
 	}
 	if err := validateTargets(req); err != nil {
 		return err
@@ -306,6 +318,9 @@ func (s *Service) snapshotLocked() ExportSnapshot {
 	snap := s.job.snap
 	snap.NextID = s.job.nextID
 	snap.Completed = maps.Clone(snap.Completed)
+	if snap.Request != nil {
+		snap.SelectedSpeed = snap.Request.Speed
+	}
 	return snap
 }
 
@@ -426,11 +441,12 @@ func (s *Service) runExport(ctx context.Context, req ExportRequest, dest string,
 
 		manifest, err := src.Export(ctx, acc, dest, model.ExportOptions{
 			JobID: initial.JobID, Boundary: s.boundary, CommitLock: &s.syncMu, Full: req.Full,
-			WithMedia:    withMedia,
-			FFmpegPath:   s.cfg.FFmpegPath,
-			MediaWorkers: SpeedWorkers(req.Speed),
-			DeferImages:  req.DeferImages,
-			Sessions:     req.Sessions,
+			WithMedia:       withMedia,
+			FFmpegPath:      s.cfg.FFmpegPath,
+			MediaWorkers:    SpeedWorkers(req.Speed),
+			BeginMediaBatch: s.beginMediaBatch,
+			DeferImages:     req.DeferImages,
+			Sessions:        req.Sessions,
 		}, func(p model.Progress) {
 			kind := "phase"
 			if p.Err != "" {
