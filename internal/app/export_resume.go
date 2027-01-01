@@ -231,7 +231,7 @@ func (s *Service) resumeExport(id string, revision int, sources []source.Source)
 	s.activityMu.Lock()
 	defer s.activityMu.Unlock()
 	s.tjob.mu.Lock()
-	busy := s.tjob.running
+	busy := s.tjob.running || s.activeImages > 0
 	s.tjob.mu.Unlock()
 	if busy {
 		return errors.New("补转码正在运行")

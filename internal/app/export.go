@@ -191,7 +191,7 @@ func (s *Service) startExport(req ExportRequest, expected string, sources []sour
 	defer s.activityMu.Unlock()
 
 	s.tjob.mu.Lock()
-	transcoding := s.tjob.running
+	transcoding := s.tjob.running || s.activeImages > 0
 	s.tjob.mu.Unlock()
 	if transcoding {
 		return errors.New("补转码任务进行中，请等它结束或先取消")

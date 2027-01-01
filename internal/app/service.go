@@ -59,7 +59,9 @@ type Service struct {
 	// job 管后台导出任务：同一时刻只允许一个，事件按 ID 追加供前端轮询。
 	job exportJob
 	// tjob 管后台补转码任务（只写本机缓存，不改归档）。
-	tjob transcodeJob
+	tjob         transcodeJob
+	images       map[ImageTarget]ImageResult // 由 activityMu 保护
+	activeImages int
 
 	// importMu 串行化补充数据导入：并发追写 imports.jsonl 会打乱去重与版本号。
 	importMu sync.Mutex

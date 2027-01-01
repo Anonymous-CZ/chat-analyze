@@ -488,3 +488,15 @@ func fromMillis(ms int64) time.Time {
 }
 
 var _ = sql.ErrNoRows
+
+// MessageAttachments 仅从真实会话读取单条消息，不展开融合会话。
+func (x *Index) MessageAttachments(source, account, session, id string) ([]model.Attachment, error) {
+	var raw string
+	err := x.db.QueryRow("SELECT ifnull(attachments,'[]') FROM msg WHERE source=? AND account=? AND session_id=? AND id=?", source, account, session, id).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	var items []model.Attachment
+	err = json.Unmarshal([]byte(raw), &items)
+	return items, err
+}

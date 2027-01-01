@@ -116,7 +116,7 @@ func (s *Service) StartTranscode(req TranscodeRequest) error {
 	}
 
 	s.tjob.mu.Lock()
-	if s.tjob.running {
+	if s.tjob.running || s.activeImages>0 {
 		s.tjob.mu.Unlock()
 		return errors.New("已有补转码任务在进行")
 	}

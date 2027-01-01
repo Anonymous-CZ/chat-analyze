@@ -1,3 +1,5 @@
+import { ChatImage } from "./chat-image";
+import { imageTarget } from "../lib/image-transcode";
 import { AnalysisView } from "./analysis-view";
 import { SearchPalette } from "./search-palette";
 import { useQuery } from "@tanstack/react-query";
@@ -300,53 +302,23 @@ function MessageBody({ msg }: { msg: Message }) {
   const src = msg.source || source || "wechat";
   const acc = msg.account || account;
 
+  function images() {
+    return media.map((item, index) => {
+      if (!item.type.startsWith("image")) return null;
+      const target = imageTarget(msg, index);
+      const remote = !item.path || isRemoteOnly(item.path);
+      return <ChatImage key={JSON.stringify(target)} target={target} quote={msg.kind === "quote"}
+        remote={remote ? <RemoteImage url={item.url} note="[图片未缓存]"
+          className="max-h-[420px] max-w-full rounded-md object-contain shadow-media" /> : undefined} />;
+    });
+  }
+
   switch (msg.kind) {
-    case "image": {
-      const img = media.find((a) => a.type.startsWith("image"));
-      // 图片消息经常带一句说明文字（钉钉的「图片 + 文字」、微信的图文混排），
-      // 只渲染图片会把用户自己写的那句话吃掉。
-      const caption = msg.text ? (
-        <p className="prose-msg mt-1.5 whitespace-pre-wrap">{msg.text}</p>
-      ) : null;
-      if (!img) {
-        return (
-          <>
-            <Placeholder text="[图片未导出]" />
-            {caption}
-          </>
-        );
-      }
-      if (isRemoteOnly(img.path)) {
-        return (
-          <>
-            <RemoteImage
-              url={img.url}
-              note="[图片未缓存，仅存有远端地址]"
-              className="max-h-[420px] max-w-full rounded-md object-contain shadow-media"
-            />
-            {caption}
-          </>
-        );
-      }
-      return (
-        <>
-          <a
-            href={mediaURL(src, acc, img.path)}
-            target="_blank"
-            rel="noreferrer"
-            className="block overflow-hidden rounded-md"
-          >
-            <img
-              src={mediaURL(src, acc, img.path)}
-              alt="图片消息"
-              loading="lazy"
-              className="max-h-[420px] max-w-full object-contain shadow-media"
-            />
-          </a>
-          {caption}
-        </>
-      );
-    }
+    case "image":
+      return <>
+        {media.some(a => a.type.startsWith("image")) ? images() : <Placeholder text="[图片未导出]" />}
+        {msg.text && <p className="prose-msg mt-1.5 whitespace-pre-wrap">{msg.text}</p>}
+      </>;
     case "video": {
       const video = media.find((a) => a.type === "video");
       if (!video) return <Placeholder text="[视频未导出]" />;
@@ -385,33 +357,9 @@ function MessageBody({ msg }: { msg: Message }) {
     }
     case "quote": {
       // 钉钉的引用消息常是「图片 + 一句话」：两样都要给，缺一样用户就得回客户端核对。
-      const img = media.find((a) => a.type.startsWith("image"));
-      const hasLocal = img && !isRemoteOnly(img.path);
       return (
         <>
-          {hasLocal ? (
-            <a
-              href={mediaURL(src, acc, img.path)}
-              target="_blank"
-              rel="noreferrer"
-              className="mb-1.5 block overflow-hidden rounded-md"
-            >
-              <img
-                src={mediaURL(src, acc, img.path)}
-                alt="引用图片"
-                loading="lazy"
-                className="max-h-[360px] max-w-full object-contain"
-              />
-            </a>
-          ) : img ? (
-            <div className="mb-1.5">
-              <RemoteImage
-                url={img.url}
-                note="[引用图片未缓存]"
-                className="max-h-[360px] max-w-full rounded-md object-contain"
-              />
-            </div>
-          ) : null}
+          {images()}
           {msg.text ? (
             <p className="prose-msg whitespace-pre-wrap">{msg.text}</p>
           ) : (

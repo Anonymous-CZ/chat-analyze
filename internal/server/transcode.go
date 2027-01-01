@@ -56,3 +56,16 @@ func (s *Server) handleTranscodeCancel(w http.ResponseWriter, r *http.Request) {
 	s.svc.CancelTranscode()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+func (s *Server) handleImageTranscode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		app.ImageTarget
+		Check bool
+	}
+	req.Attachment = -1
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&req) != nil {
+		writeError(w, 400, "无效的图片请求")
+		return
+	}
+	writeJSON(w, 200, s.svc.ImageTranscode(req.ImageTarget, req.Check))
+}
